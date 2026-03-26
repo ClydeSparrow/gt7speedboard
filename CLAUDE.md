@@ -1,0 +1,101 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## Project Overview
+
+SpeedBoard for GT7 is a PyQt6 telemetry dashboard for Gran Turismo 7. It receives encrypted UDP telemetry from a PlayStation, decrypts it, and displays real-time racing data through a component-based dashboard system.
+
+## Running Applications
+
+```bash
+python "SpeedBoard for GT7.py"       # Main dashboard (requires PlayStation IP or playback server)
+python gt7playbackserver.py           # Virtual PS server replaying recorded telemetry (use 127.0.0.1)
+python graphicallapcomparison.py      # Visual lap comparison tool
+python gt7tocsv.py                    # Export telemetry to CSV
+python gt7toxl.py                     # Export telemetry to Excel
+python laptotrack.py                  # Convert lap data to track format
+```
+
+## Dependencies
+
+```bash
+pip install -r requirements.txt
+```
+
+Main: PyQt6, salsa20, pycryptodome, wakepy, pillow, requests
+
+## Building Executables
+
+PyInstaller with platform-specific spec files:
+
+```bash
+pyinstaller gt7speedboard-mac.spec          # macOS
+pyinstaller gt7speedboard-windows.spec      # Windows
+# Same pattern for graphicallapcomparison-* and gt7playbackserver-*
+```
+
+## Architecture
+
+### Data Flow
+
+1. `GT7TelemetryReceiver` (background thread) receives encrypted UDP packets on port 33740, sends heartbeat to port 33739
+2. Packets decrypted with salsa20 (`sb/crypt.py`), parsed into `Point` objects (296 bytes → ~80 fields)
+3. Points queued to main thread via Qt signal
+4. `RuntimeData` (defined in `SpeedBoard for GT7.py`) stores current/previous laps, reference laps, closest point indices
+5. Components receive updates via lifecycle callbacks and update their PyQt6 widgets
+
+### Core Modules
+
+- **`sb/gt7telepoint.py`** — `Point` class: single telemetry packet with position, velocity, rotation, car state, tyre temps, fuel, inputs
+- **`sb/laps.py`** — `Lap` class: sequences of Points, lap loading from files, closest point matching, brake detection, lap times
+- **`sb/gt7telemetryreceiver.py`** — UDP receiver thread, heartbeat, recording to .gt7 files
+- **`sb/configuration.py`** — `Configuration` class: all settings persisted via QSettings
+- **`sb/trackdetector.py`** — Identifies track by comparing racing line to pre-loaded .gt7track files in `tracks/`
+- **`sb/dash.py`** — `DashMaker`: builds dashboard screens from layout JSON, manages keyboard shortcuts and screen switching
+- **`sb/helpers.py`** — `Worker` (QRunnable for async), `msToTime()`, `logPrint()`, car ID lookup from CSV
+
+### Component System
+
+All dashboard widgets live in `sb/components/` and follow this pattern:
+
+- Inherit from `Component` base class (`sb/component.py`)
+- Constructor receives `(cfg, data, callbacks)` — Configuration, RuntimeData, Callbacks
+- Return PyQt6 widget via `getWidget()` or `getTitledWidget()`
+- Receive telemetry through lifecycle callbacks: `addPoint()`, `completedLap()`, `newSession()`, `newTrack()`, `pitStop()`, `leftCircuit()`
+- Optional keyboard actions via static `actions()` method
+- Registered in `componentLibrary` dict (referenced by layout JSON)
+
+### Layout System
+
+JSON files in `layouts/` define screen arrangements:
+- Nested lists alternate between horizontal and vertical layouts
+- Each element has `component` key referencing a name in `componentLibrary`
+- Optional keys: `shortcut` (page switching), `actions` (key→method mapping), `stretch`, `title`, `fontScale`
+- See `layouts/Default Layout.sblayout` for reference
+
+### File Formats
+
+All telemetry stored as 296-byte encrypted packets:
+- `.gt7` — Raw telemetry stream (may include paused/menu data)
+- `.gt7lap` — Single lap with boundary packets for accurate timing
+- `.gt7laps` — Multiple laps without duplicate boundaries
+- `.gt7track` — Sparse track shape (max 50m between points)
+
+See `file_formats.md` for detailed specs.
+
+## Common Patterns
+
+- Colors defined centrally in `Configuration`, applied via QPalette
+- Time stored as milliseconds, formatted with `msToTime()`; distances in meters, speeds in km/h
+- Async work uses `QThreadPool` with `Worker` helper from `sb/helpers.py`
+- `logPrint()` adds file:line:function context to print output
+- Car lookup via `cars.csv`/`makers.csv` with macOS bundle path fallback
+- No `__init__.py` in `sb/` — modules imported directly
+- No tests present in codebase
+
+## Communication Protocol
+
+- PlayStation IP required; heartbeat sent every 10s to keep connection alive
+- Packets arrive at ~60 FPS (~59.94 Hz, see `indexToTime()`)
+- Salsa20 decryption with key in `sb/crypt.py`
