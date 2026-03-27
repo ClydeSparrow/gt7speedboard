@@ -27,6 +27,9 @@ class Configuration:
         
         settings.setValue("recordingEnabled", self.recordingEnabled)
         settings.setValue("messagesEnabled", self.messagesEnabled)
+        settings.setValue("coachingEnabled", self.coachingEnabled)
+        settings.setValue("maxCoachingMessages", self.maxCoachingMessages)
+        settings.setValue("coachingMinTimeLoss", self.coachingMinTimeLoss)
 
         settings.setValue("storageLocation", self.storageLocation)
 

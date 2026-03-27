@@ -89,6 +89,8 @@ class RuntimeData:
         self.masterWidget = None # TODO messy in speed
         self.isRecording = None
 
+        self.coachingMessages = []
+
 class Callbacks:
     def __init__(self):
         self.setColor = None
@@ -226,6 +228,9 @@ class MainWindow(ColorMainWidget):
 
         self.cfg.recordingEnabled = self.startWindow.recordingEnabled.isChecked()
         self.cfg.messagesEnabled = self.startWindow.messagesEnabled.isChecked()
+        self.cfg.coachingEnabled = self.startWindow.coachingEnabled.isChecked()
+        self.cfg.maxCoachingMessages = self.startWindow.maxCoachingMessages.value()
+        self.cfg.coachingMinTimeLoss = self.startWindow.coachingMinTimeLoss.value()
         self.cfg.sessionName = self.startWindow.sessionName.text()
         saveSessionName = self.startWindow.saveSessionName.isChecked()
         self.cfg.storageLocation = self.startWindow.storageLocation

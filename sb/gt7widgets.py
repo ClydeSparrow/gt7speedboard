@@ -132,7 +132,32 @@ class StartWindow(QWidget):
         bpLayout.addWidget(self.messagesEnabled)
         bpLayout.addWidget(self.cbCaution)
         bpLayout.addItem(QSpacerItem(20, 40, QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Expanding))
-        
+
+        # COACHING
+        coGroup = QWidget()
+        coLayout = QVBoxLayout()
+        coGroup.setLayout(coLayout)
+        tabWidget.addTab(coGroup, "Coaching")
+
+        self.coachingEnabled = QCheckBox("Enable coaching tips during racing")
+        self.coachingDescription = QLabel("Coaching tips flash at track locations where you're losing time.\nThey appear after your second lap, comparing against your best lap.")
+        self.coachingDescription.setWordWrap(True)
+        self.maxCoachingMessages = QSpinBox()
+        self.maxCoachingMessages.setMinimum(1)
+        self.maxCoachingMessages.setMaximum(10)
+        self.coachingMinTimeLoss = QSpinBox()
+        self.coachingMinTimeLoss.setMinimum(10)
+        self.coachingMinTimeLoss.setMaximum(500)
+        self.coachingMinTimeLoss.setSuffix(" ms")
+
+        coLayout.addWidget(self.coachingEnabled)
+        coLayout.addWidget(self.coachingDescription)
+        coLayout.addWidget(QLabel("Maximum coaching tips per lap:"))
+        coLayout.addWidget(self.maxCoachingMessages)
+        coLayout.addWidget(QLabel("Minimum time loss to show tip:"))
+        coLayout.addWidget(self.coachingMinTimeLoss)
+        coLayout.addItem(QSpacerItem(20, 40, QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Expanding))
+
         # FUEL
         fuGroup = QWidget()
         fuLayout = QVBoxLayout()
@@ -383,6 +408,10 @@ class StartWindow(QWidget):
         self.countdownBrakepoint.setChecked(settings.value("countdownBrakepoint", True) in [True, "true"])
         self.bigCountdownTarget.setCurrentIndex(int(settings.value("bigCountdownTarget",1)))
         self.switchToBestLap.setChecked(settings.value("switchToBestLap") in [ True, "true" ])
+
+        self.coachingEnabled.setChecked(settings.value("coachingEnabled", True) in [True, "true"])
+        self.maxCoachingMessages.setValue(int(settings.value("maxCoachingMessages", 5)))
+        self.coachingMinTimeLoss.setValue(int(settings.value("coachingMinTimeLoss", 50)))
 
         self.fuelMultiplier.setValue(int(settings.value("fuelMultiplier", 1)))
         self.fuelWarning.setValue(int(settings.value("fuelWarning", 50)))

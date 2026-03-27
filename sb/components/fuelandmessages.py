@@ -114,8 +114,11 @@ class FuelAndMessages(sb.component.Component):
 
         self.laps.setTextFormat(Qt.TextFormat.RichText)
         messageShown = False
-        if self.cfg.messagesEnabled: # TODO: put at end and remove messageShown?
-            for m in self.messages:
+        active_messages = getattr(self.data, 'coachingMessages', [])
+        if self.cfg.messagesEnabled:
+            active_messages = self.messages + active_messages
+        if active_messages:
+            for m in active_messages:
                 if curPoint.distance(m[0]) < self.cfg.messageDisplayDistance:
                     pal = self.laps.palette()
                     if (datetime.datetime.now().microsecond + self.cfg.messageBlinkingPhase) % 500000 < 250000:

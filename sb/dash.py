@@ -17,6 +17,8 @@ import sb.components.savelaps
 import sb.components.recordingcontroller
 import sb.components.lapoptimizer
 import sb.components.postraceanalysis
+import sb.components.corneranalysis
+import sb.components.coachingmessages
 
 class Screen(QStackedWidget):
     def __init__(self, keyRedirect):

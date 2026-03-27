@@ -2,6 +2,12 @@
     [
         [
             {
+                "component": "CoachingMessages",
+                "actions": {
+                    "Key_H": "toggleCoaching"
+                }
+            },
+            {
                 "component": "LapOptimizer"
             },
             {
@@ -89,6 +95,11 @@
             "component": "PostRaceAnalysis",
             "stretch": 1,
             "shortcut": "Key_N"
+        },
+        {
+            "component": "CornerAnalysis",
+            "stretch": 1,
+            "shortcut": "Key_G"
         }
     ]
 ]
