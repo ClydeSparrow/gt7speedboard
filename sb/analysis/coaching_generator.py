@@ -32,8 +32,10 @@ def _build_message_text(delta: CornerDelta) -> str:
     template = CLASSIFICATION_TEXT.get(delta.classification, f"PUSH T{delta.corner_id}")
     text = template.format(corner_id=delta.corner_id)
 
-    if delta.classification == "BRAKED EARLY" and abs(delta.brake_point_delta_m) >= BRAKE_DELTA_SIGNIFICANT_M:
-        text += f" +{abs(delta.brake_point_delta_m):.0f}m"
+    brake_delta = delta.brake_point_delta_m
+    if (delta.classification == "BRAKED EARLY" and brake_delta is not None
+            and abs(brake_delta) >= BRAKE_DELTA_SIGNIFICANT_M):
+        text += f" +{abs(brake_delta):.0f}m"
 
     return text
 

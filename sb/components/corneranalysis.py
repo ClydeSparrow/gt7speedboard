@@ -4,8 +4,7 @@ from PyQt6.QtCore import *
 
 import sb.component
 from sb.helpers import msToTime
-from sb.analysis.corner_segmenter import segment_corners
-from sb.analysis.lap_comparator import compare_corners, CornerDelta
+from sb.analysis.lap_comparator import CornerDelta
 
 COLUMNS = ["T#", "Entry", "Apex", "Exit", "Time", "\u0394 Time", "\u0394 Brake", "Tip"]
 GREEN = QColor("#0f0")
@@ -29,7 +28,9 @@ class CornerAnalysis(sb.component.Component):
         super().__init__(cfg, data, callbacks)
         self.last_deltas: list[CornerDelta] = []
         self.last_corners = []
+        self.corner_count: int = 0
         self.lap_number: int = 0
+        self.lap_delta_ms: float = 0.0
 
     def getWidget(self):
         self.scrollArea = QScrollArea()
@@ -86,18 +87,21 @@ class CornerAnalysis(sb.component.Component):
         if not isFullLap or not lastLap.valid:
             return
 
-        corners = segment_corners(lastLap.points)
-        if not corners:
-            return
-
-        self.last_corners = corners
-        self.lap_number = len(self.data.previousLaps)
-
         best_lap = None
         if self.data.bestLap >= 0:
             best_lap = self.data.previousLaps[self.data.bestLap]
 
-        self.last_deltas = compare_corners(corners, lastLap, best_lap)
+        comparison = self.data.cornerComparer.compare(lastLap, best_lap)
+        if comparison.corner_count == 0:
+            return
+
+        self.last_corners = comparison.corners
+        self.last_deltas = comparison.deltas
+        self.corner_count = comparison.corner_count
+        self.lap_number = len(self.data.previousLaps)
+        if best_lap is not None:
+            # lastLap has no lap time, only the stored copy does
+            self.lap_delta_ms = self.data.previousLaps[-1].time - best_lap.time
         self.updateDisplay()
 
         if self.last_deltas:
@@ -109,23 +113,23 @@ class CornerAnalysis(sb.component.Component):
     def newSession(self):
         self.last_deltas = []
         self.last_corners = []
+        self.corner_count = 0
         self.updateDisplay()
 
     def updateDisplay(self):
         if not hasattr(self, 'summaryLabel'):
             return
 
-        if not self.last_corners:
+        if self.corner_count == 0:
             self.summaryLabel.setText("No laps completed yet")
             self.cornerTable.setRowCount(0)
             return
 
-        num_corners = len(self.last_corners)
+        num_corners = self.corner_count
         if self.last_deltas:
-            total_delta_ms = sum(d.time_delta_ms for d in self.last_deltas)
-            sign = "+" if total_delta_ms >= 0 else ""
+            sign = "+" if self.lap_delta_ms >= 0 else ""
             self.summaryLabel.setText(
-                f"Lap {self.lap_number}: {num_corners} corners | vs Best: {sign}{total_delta_ms/1000:.3f}s"
+                f"Lap {self.lap_number}: {num_corners} corners | vs Best: {sign}{self.lap_delta_ms/1000:.3f}s"
             )
         else:
             self.summaryLabel.setText(
@@ -138,10 +142,14 @@ class CornerAnalysis(sb.component.Component):
             worst_corner_id = max(self.last_deltas, key=lambda d: d.time_delta_ms).corner_id
 
         self.cornerTable.setRowCount(num_corners)
-        for row, corner in enumerate(self.last_corners):
-            delta = delta_by_id.get(corner.corner_id)
-            is_worst = corner.corner_id == worst_corner_id
-            self._populate_row(row, corner, delta, is_worst)
+        corner_by_id = {c.corner_id: c for c in self.last_corners}
+        for row in range(num_corners):
+            corner_id = row + 1
+            corner = corner_by_id.get(corner_id)
+            if corner is None:
+                self._populate_missing_row(row, corner_id)
+                continue
+            self._populate_row(row, corner, delta_by_id.get(corner_id), corner_id == worst_corner_id)
 
         self.cornerTable.resizeColumnsToContents()
 
@@ -163,6 +171,11 @@ class CornerAnalysis(sb.component.Component):
                 font.setBold(True)
                 item.setFont(font)
             self.cornerTable.setItem(row, col, item)
+
+    def _populate_missing_row(self, row, corner_id):
+        self.cornerTable.setItem(row, 0, self._make_item(f"T{corner_id}"))
+        for col in range(1, len(COLUMNS)):
+            self.cornerTable.setItem(row, col, self._make_item("\u2014"))
 
     def _make_item(self, text):
         item = QTableWidgetItem(text)
@@ -187,7 +200,7 @@ class CornerAnalysis(sb.component.Component):
         return item
 
     def _make_delta_brake_item(self, delta):
-        if delta is None:
+        if delta is None or delta.brake_point_delta_m is None:
             return self._make_item("\u2014")
 
         m = delta.brake_point_delta_m

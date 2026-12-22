@@ -1,14 +1,19 @@
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from sb.analysis.corner_segmenter import CornerSegment, segment_corners
+from sb.analysis.corner_segmenter import MIN_LAP_POINTS, MS_PER_FRAME, CornerSegment, segment_corners
+from sb.analysis.track_projection import Gate, LapPath, TrackProjection, build_gates
 
 if TYPE_CHECKING:
+    from sb.gt7telepoint import Point
     from sb.laps import Lap
 
-MAX_MATCH_DISTANCE_FRAMES = 120
+BRAKE_PRESSED_PERCENT = 5.0
+# A shorter release is still the same braking
+BRAKE_RELEASE_GAP_FRAMES = 12
 BRAKE_POINT_THRESHOLD_M = 5.0
 SPEED_THRESHOLD_KMH = 5.0
 GAINED_TIME_THRESHOLD_MS = 50.0
@@ -21,124 +26,204 @@ class CornerDelta:
     entry_speed_delta: float
     apex_speed_delta: float
     exit_speed_delta: float
-    brake_point_delta_m: float
+    brake_point_delta_m: float | None
     max_brake_delta: float
     classification: str
 
 
-def compare_corners(
-    current_corners: list[CornerSegment],
-    current_lap: Lap,
-    reference_lap: Lap | None,
-    reference_corners: list[CornerSegment] | None = None,
-) -> list[CornerDelta]:
-    if reference_lap is None or not current_corners:
-        return []
+@dataclass
+class LapComparison:
+    """Corners of one lap. With a reference, corner_count and the ids come from the reference,
+    and corners the lap did not drive through properly are missing from corners and deltas."""
 
-    if reference_corners is None:
-        reference_corners = segment_corners(reference_lap.points)
-
-    if not reference_corners:
-        return []
-
-    deltas: list[CornerDelta] = []
-    for current_corner in current_corners:
-        ref_corner = _match_corner(
-            current_corner, current_lap, reference_lap, reference_corners
-        )
-        if ref_corner is None:
-            continue
-
-        delta = _compute_delta(
-            current_corner, ref_corner, current_lap, reference_lap
-        )
-        deltas.append(delta)
-
-    return deltas
+    corner_count: int
+    corners: list[CornerSegment]
+    deltas: list[CornerDelta]
 
 
-def _match_corner(
-    current_corner: CornerSegment,
-    current_lap: Lap,
-    reference_lap: Lap,
-    reference_corners: list[CornerSegment],
-) -> CornerSegment | None:
-    entry_point = current_lap.points[current_corner.entry_index]
-    _, ref_index, _ = reference_lap.findClosestPointNoLimit(entry_point)
+@dataclass(frozen=True)
+class ReferenceCorners:
+    corners: list[CornerSegment]
+    gates: list[Gate]
+    braking_distances: list[float | None]
 
-    best_corner = None
-    best_distance = MAX_MATCH_DISTANCE_FRAMES + 1
 
-    for ref_corner in reference_corners:
-        frame_distance = abs(ref_corner.entry_index - ref_index)
-        if frame_distance < best_distance:
-            best_distance = frame_distance
-            best_corner = ref_corner
+class CornerComparer:
+    """Compares laps with a reference lap. Shared by the components, so that the work
+    for each reference lap and each completed lap is done once."""
 
-    if best_distance > MAX_MATCH_DISTANCE_FRAMES:
+    def __init__(self) -> None:
+        self._reference_lap: Lap | None = None
+        self._reference: ReferenceCorners | None = None
+        self._lap: Lap | None = None
+        self._comparison = LapComparison(0, [], [])
+
+    def compare(self, lap: Lap, reference_lap: Lap | None) -> LapComparison:
+        if reference_lap is not None and not reference_lap.valid:
+            reference_lap = None
+        same_reference = reference_lap is self._reference_lap
+        if same_reference and lap is self._lap:
+            return self._comparison
+
+        if not same_reference:
+            self._reference = build_reference_corners(reference_lap.points) if reference_lap else None
+            self._reference_lap = reference_lap
+        self._comparison = compare_lap(lap.points, self._reference)
+        self._lap = lap
+        return self._comparison
+
+
+def build_reference_corners(points: list[Point]) -> ReferenceCorners | None:
+    corners = segment_corners(points)
+    if not corners:
         return None
 
-    return best_corner
+    path = LapPath(points)
+    boundaries = [frame for corner in corners for frame in (corner.entry_index, corner.exit_index)]
+    return ReferenceCorners(
+        corners=corners,
+        gates=build_gates(path, boundaries),
+        braking_distances=[
+            None if start is None else path.distance_at(start)
+            for start in _braking_starts(points, corners)
+        ],
+    )
+
+
+def compare_lap(points: list[Point], reference: ReferenceCorners | None) -> LapComparison:
+    if reference is None:
+        corners = segment_corners(points)
+        return LapComparison(len(corners), corners, [])
+
+    corner_count = len(reference.corners)
+    if len(points) < MIN_LAP_POINTS:
+        return LapComparison(corner_count, [], [])
+
+    path = LapPath(points)
+    projection = TrackProjection(reference.gates, path)
+    projected = [_project_corner(corner, points, path, projection) for corner in reference.corners]
+    starts = _braking_starts(points, projected)
+    deltas = [
+        _compute_delta(corner, reference_corner, _braking_delta(start, distance, projection))
+        for corner, reference_corner, start, distance in zip(
+            projected, reference.corners, starts, reference.braking_distances)
+        if corner is not None
+    ]
+    return LapComparison(corner_count, [corner for corner in projected if corner is not None], deltas)
+
+
+def _project_corner(
+    reference: CornerSegment, points: list[Point], path: LapPath, projection: TrackProjection
+) -> CornerSegment | None:
+    """The same stretch of track on another lap, or None if the lap left the track there."""
+    entry = projection.frame_at(reference.entry_index)
+    exit_ = projection.frame_at(reference.exit_index)
+    if entry is None or exit_ is None:
+        return None
+    if not projection.follows_reference(reference.entry_index, reference.exit_index):
+        return None
+
+    return _build_segment(reference.corner_id, points, path, (entry, exit_))
+
+
+def _build_segment(
+    corner_id: int, points: list[Point], path: LapPath, boundaries: tuple[float, float]
+) -> CornerSegment | None:
+    entry, exit_ = boundaries
+    frames = range(max(math.ceil(entry), 0), min(math.floor(exit_), len(points) - 1) + 1)
+    if not frames:
+        return None
+    apex = min(frames, key=lambda i: points[i].car_speed)
+    return CornerSegment(
+        corner_id=corner_id,
+        entry_index=frames[0],
+        apex_index=apex,
+        exit_index=frames[-1],
+        entry_speed=_speed_at(points, entry),
+        apex_speed=points[apex].car_speed,
+        exit_speed=_speed_at(points, exit_),
+        max_brake=max(points[i].brake for i in frames),
+        time_ms=(exit_ - entry) * MS_PER_FRAME,
+        distance_m=path.distance_at(exit_) - path.distance_at(entry),
+    )
+
+
+def _speed_at(points: list[Point], frame: float) -> float:
+    frame = min(max(frame, 0.0), len(points) - 1.0)
+    before = points[math.floor(frame)].car_speed
+    after = points[math.ceil(frame)].car_speed
+    return before + (frame - math.floor(frame)) * (after - before)
+
+
+def _braking_starts(points: list[Point], corners: list[CornerSegment | None]) -> list[int | None]:
+    starts: list[int | None] = []
+    for index, corner in enumerate(corners):
+        previous = corners[index - 1] if index > 0 else None
+        # Without the previous corner there is no telling where braking for this one could begin
+        unknown = corner is None or (index > 0 and previous is None)
+        starts.append(None if unknown else _find_braking_start(points, previous, corner))
+    return starts
+
+
+def _braking_delta(
+    start: int | None, reference_distance: float | None, projection: TrackProjection
+) -> float | None:
+    """Metres between the braking points, negative if the lap braked earlier than the reference.
+    None if either lap did not brake for the corner."""
+    if start is None or reference_distance is None:
+        return None
+    distance = projection.reference_distance_at(start)
+    return None if distance is None else distance - reference_distance
+
+
+def _find_braking_start(
+    points: list[Point], previous: CornerSegment | None, corner: CornerSegment
+) -> int | None:
+    """Start of the main braking between the slowest points of the previous corner and this one."""
+    first = 0
+    if previous is not None:
+        still_slowing = previous.apex_index >= previous.exit_index - 1
+        first = previous.entry_index if still_slowing else previous.apex_index
+
+    # Braking already under way at the first frame belongs to the previous corner
+    zones = [zone for zone in _braking_zones(points, first, corner.apex_index) if zone[0] > first]
+    if not zones:
+        return None
+    return max(zones, key=lambda zone: sum(points[i].brake for i in range(zone[0], zone[1] + 1)))[0]
+
+
+def _braking_zones(points: list[Point], first: int, last: int) -> list[tuple[int, int]]:
+    zones: list[tuple[int, int]] = []
+    for i in range(first, last + 1):
+        if points[i].brake <= BRAKE_PRESSED_PERCENT:
+            continue
+        if zones and i - zones[-1][1] <= BRAKE_RELEASE_GAP_FRAMES:
+            zones[-1] = (zones[-1][0], i)
+        else:
+            zones.append((i, i))
+    return zones
 
 
 def _compute_delta(
-    current: CornerSegment,
-    reference: CornerSegment,
-    current_lap: Lap,
-    reference_lap: Lap,
+    current: CornerSegment, reference: CornerSegment, brake_point_delta: float | None
 ) -> CornerDelta:
     time_delta = current.time_ms - reference.time_ms
     entry_speed_delta = current.entry_speed - reference.entry_speed
     apex_speed_delta = current.apex_speed - reference.apex_speed
     exit_speed_delta = current.exit_speed - reference.exit_speed
-    max_brake_delta = current.max_brake - reference.max_brake
-
-    brake_point_delta = _compute_brake_point_delta(
-        current, current_lap, reference, reference_lap
-    )
-
-    classification = _classify(
-        time_delta, entry_speed_delta, apex_speed_delta,
-        exit_speed_delta, brake_point_delta,
-    )
 
     return CornerDelta(
-        corner_id=current.corner_id,
+        corner_id=reference.corner_id,
         time_delta_ms=time_delta,
         entry_speed_delta=entry_speed_delta,
         apex_speed_delta=apex_speed_delta,
         exit_speed_delta=exit_speed_delta,
         brake_point_delta_m=brake_point_delta,
-        max_brake_delta=max_brake_delta,
-        classification=classification,
+        max_brake_delta=current.max_brake - reference.max_brake,
+        classification=_classify(
+            time_delta, entry_speed_delta, apex_speed_delta, exit_speed_delta, brake_point_delta
+        ),
     )
-
-
-def _compute_brake_point_delta(
-    current: CornerSegment,
-    current_lap: Lap,
-    reference: CornerSegment,
-    reference_lap: Lap,
-) -> float:
-    current_entry_point = current_lap.points[current.entry_index]
-    _, ref_matched_index, _ = reference_lap.findClosestPointNoLimit(
-        current_entry_point
-    )
-
-    index_diff = ref_matched_index - reference.entry_index
-    avg_point_distance = _average_point_spacing(reference, reference_lap)
-
-    return index_diff * avg_point_distance
-
-
-def _average_point_spacing(
-    corner: CornerSegment,
-    lap: Lap,
-) -> float:
-    frame_count = corner.exit_index - corner.entry_index
-    if frame_count <= 0:
-        return 0.0
-    return corner.distance_m / frame_count
 
 
 def _classify(
@@ -146,9 +231,13 @@ def _classify(
     entry_speed_delta: float,
     apex_speed_delta: float,
     exit_speed_delta: float,
-    brake_point_delta: float,
+    brake_point_delta: float | None,
 ) -> str:
-    if brake_point_delta < -BRAKE_POINT_THRESHOLD_M:
+    if time_delta < -GAINED_TIME_THRESHOLD_MS:
+        return "GAINED TIME"
+    if time_delta <= 0:
+        return "ON PACE"
+    if brake_point_delta is not None and brake_point_delta < -BRAKE_POINT_THRESHOLD_M:
         return "BRAKED EARLY"
     if apex_speed_delta < -SPEED_THRESHOLD_KMH:
         return "SLOW APEX"
@@ -156,8 +245,4 @@ def _classify(
         return "SLOW ENTRY"
     if exit_speed_delta < -SPEED_THRESHOLD_KMH:
         return "SLOW EXIT"
-    if time_delta > 0:
-        return "LOST TIME"
-    if time_delta < -GAINED_TIME_THRESHOLD_MS:
-        return "GAINED TIME"
-    return "ON PACE"
+    return "LOST TIME"

@@ -26,6 +26,7 @@ from sb.helpers import loadCarIds, idToCar
 from sb.helpers import indexToTime, msToTime
 from sb.helpers import Worker
 from sb.trackdetector import TrackDetector, TrackInfo
+from sb.analysis.lap_comparator import CornerComparer
 
 import sb.gt7telemetryreceiver as tele
 from sb.gt7widgets import *
@@ -90,6 +91,7 @@ class RuntimeData:
         self.isRecording = None
 
         self.coachingMessages = []
+        self.cornerComparer = CornerComparer()
 
 class Callbacks:
     def __init__(self):
