@@ -97,3 +97,21 @@ def test_should_interpolate_extended_fields_only_when_both_have_them(
 
     saved = _points(bytes(point.raw))[0]
     assert (len(saved.raw), saved.steering_angle) == expected_output
+
+
+@pytest.mark.parametrize("data", [pytest.param(BASE, id="base"), pytest.param(TILDE, id="tilde")])
+def test_should_read_back_the_same_values_after_rebuilding(data: bytes) -> None:
+    point = _points(data)[0]
+    original = _comparable_fields(point)
+
+    point.recreatePackage()
+
+    rebuilt = _comparable_fields(_points(bytes(point.raw))[0])
+    assert rebuilt == {name: pytest.approx(value, rel=1e-5, abs=1e-5) if isinstance(value, float) else value
+                       for name, value in original.items()}
+
+
+def _comparable_fields(point: Point) -> dict[str, object]:
+    # raw differs by encryption seed, which is also stored in the packet as unknown[0x40]
+    fields = {name: value for name, value in vars(point).items() if name not in ("raw", "unknown")}
+    return fields | {hex(offset): value for offset, value in point.unknown.items() if offset != 0x40}

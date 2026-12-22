@@ -8,6 +8,12 @@ from sb.helpers import logPrint
 EXTENDED_FORMAT = '<5f2B'
 EXTENDED_FIELD_COUNT = 7
 
+def rawWheelSpeed(tyreSpeed: float, tyreDiameter: float) -> float:
+    """Rotation speed as the game sends it, which is negative when driving forward"""
+    if tyreDiameter == 0:
+        return 0.0
+    return -tyreSpeed / (3.6 * tyreDiameter)
+
 class Point:
 
     def __init__(self, ddata, encRaw):
@@ -224,10 +230,10 @@ class Point:
         struct.pack_into ('f', newPkt, 0xBC, self.tyre_diameter_RL)
         struct.pack_into ('f', newPkt, 0xC0, self.tyre_diameter_RR)
 
-        struct.pack_into ('f', newPkt, 0xA4, self.tyre_speed_FL)
-        struct.pack_into ('f', newPkt, 0xA8, self.tyre_speed_FR)
-        struct.pack_into ('f', newPkt, 0xAC, self.tyre_speed_RL)
-        struct.pack_into ('f', newPkt, 0xB0, self.tyre_speed_RR)
+        struct.pack_into ('f', newPkt, 0xA4, rawWheelSpeed(self.tyre_speed_FL, self.tyre_diameter_FL))
+        struct.pack_into ('f', newPkt, 0xA8, rawWheelSpeed(self.tyre_speed_FR, self.tyre_diameter_FR))
+        struct.pack_into ('f', newPkt, 0xAC, rawWheelSpeed(self.tyre_speed_RL, self.tyre_diameter_RL))
+        struct.pack_into ('f', newPkt, 0xB0, rawWheelSpeed(self.tyre_speed_RR, self.tyre_diameter_RR))
 
         struct.pack_into ('f', newPkt, 0x4C, self.car_speed / 3.6)
 
@@ -258,7 +264,7 @@ class Point:
         struct.pack_into ('f', newPkt, 0x58, self.water_temp)
 
         struct.pack_into ('f', newPkt, 0x54, self.oil_pressure)
-        struct.pack_into ('f', newPkt, 0x38, self.ride_height)
+        struct.pack_into ('f', newPkt, 0x38, self.ride_height / 1000)
 
         struct.pack_into ('f', newPkt, 0x60, self.tyre_temp_FL)
         struct.pack_into ('f', newPkt, 0x64, self.tyre_temp_FR)
@@ -298,9 +304,9 @@ class Point:
         struct.pack_into ('f', newPkt, 0x34, self.angular_velocity_z)
 
         bits0x8E = 0
-        if self.is_paused:
-            bits0x8E += 1
         if self.in_race:
+            bits0x8E += 1
+        if self.is_paused:
             bits0x8E += 2
 
         if self.loading_or_processing:
