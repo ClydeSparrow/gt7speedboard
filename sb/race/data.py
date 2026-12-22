@@ -37,6 +37,7 @@ class RuntimeData:
         self.curLapInvalidated = False
         self.lastLap = NO_LAP
         self.previousLaps: list[Lap] = []
+        self.rejectedLaps: set[Lap] = set()
         self.previousPoint = None
 
         self.refLaps = [loadLap("") for _ in range(REFERENCE_LAP_COUNT)]
@@ -83,6 +84,7 @@ class RuntimeData:
         self.lastLap = NO_LAP
         self.previousPoint = None
         self.previousLaps = []
+        self.rejectedLaps = set()
         self.bestLap = NO_LAP
         self.medianLap = NO_LAP
         self.reset_current_lap()

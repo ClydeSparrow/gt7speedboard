@@ -190,6 +190,21 @@ def test_should_choose_the_target_lap(
     assert session.state().target_lap is laps[expected_output]
 
 
+def test_should_not_use_a_rejected_lap_as_the_target(session: RaceSession, driver: Driver) -> None:
+    for lap, frames in ((0, 400), (1, 400), (2, 300)):
+        driver.drive(lap, frames_per_lap=frames)
+    driver.drive(3, range(200), last_lap=91_000)
+    first, second = session.data.previousLaps
+
+    targets = []
+    for lap, is_rejected in ((first, True), (second, True), (first, False)):
+        session.set_lap_rejected(lap, is_rejected)
+        driver.drive(3, range(200, 202), last_lap=91_000)
+        targets.append((session.state().target_lap, session.data.target.closest_index))
+
+    assert targets == [(second, 151), (None, None), (first, 201)]
+
+
 @pytest.mark.parametrize("component", [CoachingMessages, CornerAnalysis])
 def test_should_coach_against_the_target_lap(
     monkeypatch: pytest.MonkeyPatch, session: RaceSession, component: type,

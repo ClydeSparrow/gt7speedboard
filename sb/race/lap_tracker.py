@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING
 from sb.helpers import logPrint, msToTime
 from sb.laps import Lap
 from sb.race.circuit_experience import attempt_time_ms, drop_unfinished_attempts, trim_roll_out
+from sb.race.data import NO_LAP
 
 if TYPE_CHECKING:
     from sb.gt7telepoint import Point
@@ -71,11 +72,28 @@ class LapTracker:
             data.previousLaps = drop_unfinished_attempts(data.previousLaps, self._config)
 
         previous_best = data.bestLap
-        valid = [i for i, lap in enumerate(data.previousLaps) if lap.valid]
-        by_time = sorted(valid, key=lambda i: data.previousLaps[i].time)
-        data.bestLap = by_time[0] if by_time else 0
-        data.medianLap = self._first_lap_with_time_of(by_time[len(by_time) // 2]) if by_time else 0
-        return data.bestLap != previous_best and data.previousLaps[data.bestLap].valid
+        usable = [i for i, lap in enumerate(data.previousLaps) if lap.valid and lap not in data.rejectedLaps]
+        by_time = sorted(usable, key=lambda i: data.previousLaps[i].time)
+        fallback = NO_LAP if data.rejectedLaps else 0  # lap 0 could be a rejected one
+        data.bestLap = by_time[0] if by_time else fallback
+        data.medianLap = self._first_lap_with_time_of(by_time[len(by_time) // 2]) if by_time else fallback
+        return data.bestLap != previous_best and bool(by_time)
+
+    def set_rejected(self, lap: Lap, is_rejected: bool) -> None:
+        data = self._data
+        if is_rejected:
+            data.rejectedLaps.add(lap)
+        else:
+            data.rejectedLaps.discard(lap)
+        if not data.previousLaps:
+            return
+
+        previous_best, previous_median = data.bestLap, data.medianLap
+        self.update_best_and_median()
+        if data.bestLap != previous_best:
+            data.closestIBest, data.closestPointBest = 0, None
+        if data.medianLap != previous_median:
+            data.closestIMedian, data.closestPointMedian = 0, None
 
     def _first_lap_with_time_of(self, index: int) -> int:
         times = [lap.time for lap in self._data.previousLaps]

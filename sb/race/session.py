@@ -76,6 +76,10 @@ class RaceSession:
         """A lap from outside the session. It is dropped when the car or the track changes."""
         self.data.target.external = lap
 
+    def set_lap_rejected(self, lap: Lap, is_rejected: bool) -> None:
+        """A rejected lap stays in the list, but it is neither the target nor the best or the median lap"""
+        self._laps.set_rejected(lap, is_rejected)
+
     def mark_pit_stop(self) -> None:
         self._fuel.restart_laps_since_stop()
 

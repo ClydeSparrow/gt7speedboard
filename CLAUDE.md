@@ -9,7 +9,9 @@ SpeedBoard for GT7 is a PyQt6 telemetry dashboard for Gran Turismo 7. It receive
 ## Running Applications
 
 ```bash
-uv run python "SpeedBoard for GT7.py"       # Main dashboard (requires PlayStation IP or playback server)
+uv run python speedboard.py                  # New app: Home, Drive and Review
+uv run python speedboard.py --replay FILE --data FOLDER   # Replay; settings and laps stay in FOLDER
+uv run python "SpeedBoard for GT7.py"       # Old dashboard (requires PlayStation IP or playback server)
 uv run python gt7playbackserver.py           # Virtual PS server replaying recorded telemetry (use 127.0.0.1)
 uv run python graphicallapcomparison.py      # Visual lap comparison tool
 uv run python gt7tocsv.py                    # Export telemetry to CSV
@@ -72,6 +74,14 @@ Must not import PyQt6, directly or indirectly (`tests/test_qt_free.py` checks it
 - **`sb/dash.py`** — `DashMaker`: builds dashboard screens from layout JSON, manages keyboard shortcuts and screen switching
 - **`sb/worker.py`** — `Worker` (QRunnable for async), also importable from `sb.helpers`
 - **`sb/helpers.py`** — `msToTime()`, `logPrint()`, car ID lookup from CSV
+
+### New App (`speedboard.py`, `sb/ui/`)
+
+- `app.py` `MainWindow`: window, keys, timers. `pitwall.py` `Pitwall`: connects `RaceSession`, tips, `LapKeeper` and the library
+- Each screen has Qt-free logic and a painted widget: `drive_view.py`/`drive.py`, `report.py`/`review.py`, `fuel_tyres.py`, `home.py`
+- Shared colours and `ScreenPainter` in `theme.py`; red is reserved for braking. Screens are painted in 1512x945 design units
+- `sb/lap_library.py` stores every valid lap; library work runs on the `Background` worker, never on the UI thread
+- Tests and scripts must use `--data` or a temporary folder, never the default library
 
 ### Component System
 

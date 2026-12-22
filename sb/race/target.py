@@ -61,16 +61,23 @@ class TargetLap:
             self._external_point, self._external_index = self._external.findClosestPoint(
                 point, self._external_index, self._config)
 
-    def time_difference_ms(self) -> float | None:
-        """Positive when the current lap is slower than the target"""
+    @property
+    def closest_index(self) -> int | None:
+        """The point of the target lap where the car is now, None when it is not near that lap"""
         target = self.lap
-        if target is None or not self._data.curLap.points:
+        if target is None:
             return None
 
         is_external = target is self._external
         closest_point = self._external_point if is_external else self._data.closestPointBest
-        closest_index = self._external_index if is_external else self._data.closestIBest
         if closest_point is None:
+            return None
+        return self._external_index if is_external else self._data.closestIBest
+
+    def time_difference_ms(self) -> float | None:
+        """Positive when the current lap is slower than the target"""
+        closest_index = self.closest_index
+        if closest_index is None or not self._data.curLap.points:
             return None
         return (len(self._data.curLap.points) - 1 - closest_index) * 1000 / self._config.psFPS
 

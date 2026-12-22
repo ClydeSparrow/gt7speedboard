@@ -1,0 +1,273 @@
+"""The window of the app: moves telemetry into the pitwall, and shows Home, Drive or Review."""
+
+from __future__ import annotations
+
+import logging
+import sqlite3
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+
+from PyQt6.QtCore import Qt, QTimer
+from PyQt6.QtGui import QCloseEvent, QKeyEvent, QKeySequence, QResizeEvent
+from PyQt6.QtWidgets import QLabel, QMainWindow, QStackedWidget, QWidget
+
+from sb.helpers import idToCar
+from sb.lap_library import LapLibrary, LapLibraryError, default_directory
+from sb.race.state import DrivingState, RaceState
+from sb.race.track_follower import TrackSource
+from sb.trackdetector import TrackDetector
+from sb.ui.background import Background
+from sb.ui.drive import DriveScreen
+from sb.ui.drive_view import SIGNAL_TIMEOUT_S
+from sb.ui.home import HomeScreen
+from sb.ui.pitwall import LibraryOverview, Pitwall, PitwallOptions
+from sb.ui.report import HomeView, LapEntry
+from sb.ui.review import ReviewScreen
+from sb.ui.settings import AppSettings, SettingsDialog
+from sb.ui.sources import LiveSource, PacketSource
+from sb.ui.theme import Colour
+
+PACKET_INTERVAL_MS = 8
+REPAINT_INTERVAL_MS = 34  # at most 30 times a second
+TITLE = "SpeedBoard for GT7"
+RECORDING_STYLE = f"background: {Colour.TRACK}; color: {Colour.TEXT}; font: bold 14px; padding: 3px 10px;"
+
+logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class Folders:
+    laps: Path
+    recordings: Path
+
+    @classmethod
+    def below(cls, directory: Path | None) -> Folders:
+        laps = default_directory() if directory is None else directory / "laps"
+        return cls(laps, laps.parent / "recordings")
+
+
+class MainWindow(QMainWindow):
+    def __init__(
+        self, settings: AppSettings, folders: Folders, replay: PacketSource | None = None,
+        detector: TrackSource | None = None,
+    ) -> None:
+        super().__init__()
+        self._settings = settings
+        self._folders = folders
+        self._background = Background()
+        self._library, self._library_problem = _open_library(folders.laps)
+        self._detector = detector or TrackDetector()
+        is_saving = settings.saves_laps and (replay is None or replay.is_live)
+        self.pitwall = Pitwall(self._library, self._background, self._detector,
+                               PitwallOptions(is_saving, settings.has_brake_cue))
+        self._source = replay or self._connect()
+        self._overview = LibraryOverview()
+        self._home_view: HomeView | None = None
+        self._can_open_drive = True
+        self._reviewed_laps = -1
+
+        self._build_screens()
+        self._keys = self._build_keys()
+        self._packet_timer = self._start_timer(PACKET_INTERVAL_MS, self.take_packets)
+        self._repaint_timer = self._start_timer(REPAINT_INTERVAL_MS, self.refresh)
+        self.show_home()
+
+    def _build_screens(self) -> None:
+        self.setWindowTitle(TITLE)
+        self.resize(1280, 800)
+        self.home, self.drive, self.review = HomeScreen(), DriveScreen(), ReviewScreen()
+        self.home.settings_requested.connect(self.open_settings)
+        self.review.reject_requested.connect(self._toggle_rejected)
+        self._screens = QStackedWidget()
+        for screen in (self.home, self.drive, self.review):
+            self._screens.addWidget(screen)
+        self.setCentralWidget(self._screens)
+
+        self._recording_label = QLabel("●  RECORDING", self)
+        self._recording_label.setStyleSheet(RECORDING_STYLE)
+        self._recording_label.adjustSize()
+        self._recording_label.hide()
+
+    def _build_keys(self) -> dict[Qt.Key, Callable[[], None]]:
+        """M is reserved for muting the engineer. Up, Down, C, X and F belong to the Review screen."""
+        return {
+            Qt.Key.Key_Space: self._toggle_review,
+            Qt.Key.Key_H: self.show_home,
+            Qt.Key.Key_Escape: self.show_home,
+            Qt.Key.Key_R: self._toggle_recording,
+            Qt.Key.Key_Comma: self.open_settings,
+        }
+
+    def _start_timer(self, interval_ms: int, action: Callable[[], None]) -> QTimer:
+        timer = QTimer(self)
+        timer.setTimerType(Qt.TimerType.PreciseTimer)
+        timer.timeout.connect(action)
+        timer.start(interval_ms)
+        return timer
+
+    # Telemetry
+
+    def take_packets(self) -> None:
+        if self._source is not None:
+            for plain, raw in self._source.take():
+                self.pitwall.process(plain, raw)
+        self._background.deliver()
+
+    def refresh(self) -> None:
+        state = self.pitwall.state()
+        self._open_drive_on_track(state.driving)
+
+        screen = self._screens.currentWidget()
+        if screen is self.drive:
+            self.drive.show_view(self.pitwall.drive.view(state))
+        elif screen is self.home:
+            self._refresh_home(state)
+        elif len(self.pitwall.keeper.laps) != self._reviewed_laps:
+            self._refresh_review()
+
+    def _open_drive_on_track(self, driving: DrivingState) -> None:
+        """Once per drive, so that Home stays when the driver goes back to it on the track"""
+        if driving in (DrivingState.NO_DATA, DrivingState.IN_MENU):
+            self._can_open_drive = True
+        elif driving is DrivingState.ON_TRACK and self._can_open_drive:
+            self._can_open_drive = False
+            if self._screens.currentWidget() is self.home:
+                self.show_drive()
+
+    def _connect(self) -> PacketSource | None:
+        return LiveSource(self._settings.ip) if self._settings.ip else None
+
+    # Screens
+
+    def show_home(self) -> None:
+        self._switch_to(self.home)
+        self.pitwall.load_overview(self._use_overview)
+        self._refresh_home(self.pitwall.state())
+
+    def show_drive(self) -> None:
+        self.drive.show_view(self.pitwall.drive.view(self.pitwall.state()))
+        self._switch_to(self.drive)
+
+    def show_review(self) -> None:
+        self._refresh_review()
+        self._switch_to(self.review)
+
+    def _switch_to(self, screen: QWidget) -> None:
+        self._screens.setCurrentWidget(screen)
+        screen.setFocus()
+
+    def _toggle_review(self) -> None:
+        if self._screens.currentWidget() is self.drive:
+            self.show_review()
+        else:
+            self.show_drive()
+
+    def _use_overview(self, overview: LibraryOverview) -> None:
+        self._overview = overview
+        self._home_view = None
+
+    def _refresh_home(self, state: RaceState) -> None:
+        view = self._make_home_view(state)
+        if view != self._home_view:
+            self._home_view = view
+            self.home.show_home(view)
+
+    def _make_home_view(self, state: RaceState) -> HomeView:
+        is_connected = state.connection_age_s is not None and state.connection_age_s <= SIGNAL_TIMEOUT_S
+        connection, detail = self._describe_connection(state, is_connected)
+        overview = self._overview
+        return HomeView(
+            connection, self._library_problem or detail, is_connected,
+            overview.best_laps, overview.sessions, overview.size_bytes, overview.lap_count)
+
+    def _describe_connection(self, state: RaceState, is_connected: bool) -> tuple[str, str]:
+        if self._source is None:
+            return "PlayStation address missing", "Press the comma key and enter the address of your PS5."
+        if not self._source.is_live:
+            return f"Replay of {self._source.name}", "Laps of a replay are not saved."
+        if not is_connected:
+            return "Looking for the PlayStation", (
+                f"No answer from {self._source.name}. Start GT7, or change the address in the settings.")
+        if state.driving is DrivingState.IN_MENU:
+            return "PlayStation connected", "Waiting for you to go on track. Drive opens by itself."
+        return "PlayStation connected", "You are on track. Press Space for Drive."
+
+    def _refresh_review(self) -> None:
+        laps = self.pitwall.keeper.laps
+        self._reviewed_laps = len(laps)
+        state = self.pitwall.state()
+        entries = [LapEntry(entry, entry.lap.points[0].current_lap, entry.lap, entry.is_rejected) for entry in laps]
+        self.review.show_laps(
+            entries, self.pitwall.session.stints, state.track, idToCar(state.car_id), state.target_lap)
+
+    def _toggle_rejected(self, key: object) -> None:
+        self.pitwall.toggle_rejected(key)
+        self._refresh_review()
+
+    # Keys
+
+    def keyPressEvent(self, event: QKeyEvent) -> None:
+        if event.matches(QKeySequence.StandardKey.FullScreen):
+            self.setWindowState(self.windowState() ^ Qt.WindowState.WindowFullScreen)
+        elif event.key() in self._keys and not event.modifiers() and not event.isAutoRepeat():
+            self._keys[event.key()]()
+        else:
+            super().keyPressEvent(event)
+
+    def open_settings(self) -> None:
+        dialog = SettingsDialog(self._settings, self)
+        dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        dialog.accepted.connect(self._apply_settings)
+        dialog.open()
+
+    def _apply_settings(self) -> None:
+        self.pitwall.drive.set_brake_cue(self._settings.has_brake_cue)
+        if self._source is not None and not self._source.is_live:
+            return
+        self.pitwall.keeper.is_saving = self._settings.saves_laps
+        if self._source is None or self._source.name != self._settings.ip:
+            self._stop_source()
+            self._source = self._connect()
+
+    def _toggle_recording(self) -> None:
+        if self._source is None or not self._source.is_live:
+            return
+        if self._source.is_recording:
+            self._source.stop_recording()
+        else:
+            self._source.start_recording(self._folders.recordings)
+        self._show_recording()
+
+    def _show_recording(self) -> None:
+        self._recording_label.setVisible(self._source is not None and self._source.is_recording)
+        self._recording_label.move((self.width() - self._recording_label.width()) // 2, 6)
+        self._recording_label.raise_()
+
+    def resizeEvent(self, event: QResizeEvent) -> None:
+        super().resizeEvent(event)
+        self._show_recording()
+
+    # Closing
+
+    def _stop_source(self) -> None:
+        if self._source is not None:
+            self._source.close()
+
+    def closeEvent(self, event: QCloseEvent) -> None:
+        """Hides at once, because the receiver can take two seconds, and a lap may still be being saved"""
+        self.hide()
+        self._packet_timer.stop()
+        self._repaint_timer.stop()
+        self._stop_source()
+        self._detector.stopDetection()
+        self._background.close()
+        super().closeEvent(event)
+
+
+def _open_library(directory: Path) -> tuple[LapLibrary | None, str]:
+    try:
+        return LapLibrary(directory), ""
+    except (LapLibraryError, OSError, sqlite3.Error) as error:
+        logger.exception("No lap library")
+        return None, f"Laps cannot be saved: {error}"

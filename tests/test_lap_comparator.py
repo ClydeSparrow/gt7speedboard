@@ -7,7 +7,7 @@ import pytest
 from sb.analysis import lap_comparator
 from sb.analysis.coaching_generator import generate_coaching_messages
 from sb.analysis.corner_segmenter import TELEMETRY_FPS
-from sb.analysis.lap_comparator import CornerComparer, LapComparison
+from sb.analysis.lap_comparator import AnchoredComparer, CornerComparer, LapComparison
 from sb.laps import Lap
 
 CRUISE_KMH = 180.0
@@ -173,3 +173,37 @@ def test_should_not_compare_with_an_invalid_reference():
     comparison = _compare(_drive(TWO_CORNERS), reference)
 
     assert (comparison.corner_count, comparison.deltas) == (2, [])
+
+
+def test_should_keep_corner_numbers_of_the_anchor_whichever_laps_are_compared():
+    anchor = _drive(TWO_CORNERS)
+    straight_first = _drive([(400, 1), (100, 89), *TWO_CORNERS[2:]], speed=_between(*SECOND_CORNER, 120, CRUISE_KMH))
+    slow_first = _drive(TWO_CORNERS, speed=_between(*FIRST_CORNER, 120, CRUISE_KMH))
+    comparer = AnchoredComparer()
+
+    forward = comparer.compare(slow_first, straight_first, anchor)
+    backward = comparer.compare(straight_first, slow_first, anchor)
+
+    assert [delta.corner_id for delta in forward.deltas] == [1, 2]
+    assert forward.deltas[0].time_delta_ms > 0 > forward.deltas[1].time_delta_ms
+    assert [d.time_delta_ms for d in backward.deltas] == [-d.time_delta_ms for d in forward.deltas]
+
+
+def test_should_compare_with_the_anchor_like_the_corner_comparer():
+    anchor = _drive(TWO_CORNERS, brake=_between(370, 420, 80))
+    lap = _drive(TWO_CORNERS, speed=_between(*FIRST_CORNER, 150, CRUISE_KMH), brake=_between(330, 420, 80))
+
+    assert AnchoredComparer().compare(lap, anchor, anchor) == _compare(lap, anchor)
+
+
+def test_should_tell_which_of_two_laps_left_the_track():
+    anchor = _drive(TWO_CORNERS)
+    wide = _drive(TWO_CORNERS, lateral=_between(*FIRST_CORNER, 30))
+    comparer = AnchoredComparer()
+
+    wide_selected = comparer.compare(wide, anchor, anchor)
+    wide_compared = comparer.compare(anchor, wide, anchor)
+
+    assert [corner.corner_id for corner in wide_selected.corners] == [2]
+    assert [corner.corner_id for corner in wide_compared.corners] == [1, 2]
+    assert [d.corner_id for d in wide_selected.deltas] == [d.corner_id for d in wide_compared.deltas] == [2]

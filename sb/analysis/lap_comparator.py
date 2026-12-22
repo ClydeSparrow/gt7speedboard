@@ -78,6 +78,41 @@ class CornerComparer:
         return self._comparison
 
 
+@dataclass(frozen=True)
+class MeasuredLap:
+    """A lap at the corners of an anchor lap. None where the lap left the track or did not brake."""
+
+    corners: list[CornerSegment | None]
+    braking_distances: list[float | None]  # along the anchor lap
+
+
+class AnchoredComparer:
+    """Compares any two laps at the corners of a third one, so that a corner keeps its number and its
+    place whichever laps are compared. A corner that only the other lap missed has no delta, but is
+    still in the corners of the comparison."""
+
+    def __init__(self) -> None:
+        self._anchor: Lap | None = None
+        self._reference: ReferenceCorners | None = None
+        self._measured: dict[Lap, MeasuredLap] = {}
+
+    def compare(self, lap: Lap, other: Lap, anchor: Lap) -> LapComparison:
+        """Deltas are lap minus other. With the anchor as the other lap, the result is that of CornerComparer."""
+        if anchor is not self._anchor:
+            self._anchor, self._reference = anchor, build_reference_corners(anchor.points)
+            self._measured = {}
+        if self._reference is None:
+            return LapComparison(0, [], [])
+        return _compare_measured(self._measure(lap), self._measure(other))
+
+    def _measure(self, lap: Lap) -> MeasuredLap:
+        if lap not in self._measured:
+            reference = self._reference
+            self._measured[lap] = (MeasuredLap(reference.corners, reference.braking_distances)
+                                   if lap is self._anchor else _measure_lap(lap.points, reference))
+        return self._measured[lap]
+
+
 def build_reference_corners(points: list[Point]) -> ReferenceCorners | None:
     corners = segment_corners(points)
     if not corners:
@@ -100,21 +135,32 @@ def compare_lap(points: list[Point], reference: ReferenceCorners | None) -> LapC
         corners = segment_corners(points)
         return LapComparison(len(corners), corners, [])
 
-    corner_count = len(reference.corners)
+    return _compare_measured(_measure_lap(points, reference),
+                             MeasuredLap(reference.corners, reference.braking_distances))
+
+
+def _measure_lap(points: list[Point], reference: ReferenceCorners) -> MeasuredLap:
     if len(points) < MIN_LAP_POINTS:
-        return LapComparison(corner_count, [], [])
+        missing = [None] * len(reference.corners)
+        return MeasuredLap(missing, missing)
 
     path = LapPath(points)
     projection = TrackProjection(reference.gates, path)
-    projected = [_project_corner(corner, points, path, projection) for corner in reference.corners]
-    starts = _braking_starts(points, projected)
+    corners = [_project_corner(corner, points, path, projection) for corner in reference.corners]
+    return MeasuredLap(corners, [
+        None if start is None else projection.reference_distance_at(start)
+        for start in _braking_starts(points, corners)
+    ])
+
+
+def _compare_measured(lap: MeasuredLap, other: MeasuredLap) -> LapComparison:
     deltas = [
-        _compute_delta(corner, reference_corner, _braking_delta(start, distance, projection))
-        for corner, reference_corner, start, distance in zip(
-            projected, reference.corners, starts, reference.braking_distances)
-        if corner is not None
+        _compute_delta(corner, other_corner, _braking_delta(distance, other_distance))
+        for corner, other_corner, distance, other_distance in zip(
+            lap.corners, other.corners, lap.braking_distances, other.braking_distances)
+        if corner is not None and other_corner is not None
     ]
-    return LapComparison(corner_count, [corner for corner in projected if corner is not None], deltas)
+    return LapComparison(len(lap.corners), [corner for corner in lap.corners if corner is not None], deltas)
 
 
 def _project_corner(
@@ -170,15 +216,12 @@ def _braking_starts(points: list[Point], corners: list[CornerSegment | None]) ->
     return starts
 
 
-def _braking_delta(
-    start: int | None, reference_distance: float | None, projection: TrackProjection
-) -> float | None:
+def _braking_delta(distance: float | None, reference_distance: float | None) -> float | None:
     """Metres between the braking points, negative if the lap braked earlier than the reference.
     None if either lap did not brake for the corner."""
-    if start is None or reference_distance is None:
+    if distance is None or reference_distance is None:
         return None
-    distance = projection.reference_distance_at(start)
-    return None if distance is None else distance - reference_distance
+    return distance - reference_distance
 
 
 def _find_braking_start(

@@ -76,3 +76,17 @@ class ScreenPainter(QPainter):
             self.setFont(font)
         self.setPen(QColor(colour))
         self.drawText(area, align | Qt.AlignmentFlag.AlignVCenter, text)
+
+    def width_of(self, text: str) -> int:
+        """In the font of the text painted last"""
+        return self.fontMetrics().horizontalAdvance(text)
+
+    def bar(self, area: QRectF, share: float, colour: str, radius: float = 14) -> None:
+        self.box(area, Colour.TRACK, radius)
+        if share > 0:
+            self.box(QRectF(area.left(), area.top(), area.width() * min(share, 1), area.height()), colour, radius)
+
+    def window_area(self) -> QRectF:
+        """The whole widget in design units. It is larger than the design if the shapes differ."""
+        inverted, _ = self.transform().inverted()
+        return inverted.mapRect(QRectF(self.window()))
