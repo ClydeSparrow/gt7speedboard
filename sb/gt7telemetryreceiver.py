@@ -37,7 +37,10 @@ class GT7TelemetryReceiver:
     def send_hb(self):
         send_data = '~' # requests 344-byte packets
         #logPrint("Send heartbeat to " + self.ip)
-        self.s.sendto(send_data.encode('utf-8'), (self.ip, self.SendPort))
+        try:
+            self.s.sendto(send_data.encode('utf-8'), (self.ip, self.SendPort))
+        except OSError as e: # keep trying, the console may be off or asleep
+            logPrint("Cannot reach PlayStation at", self.ip, "-", e)
         #logPrint('send heartbeat')
 
     def startRecording(self, sessionName, withTimeStamp = True):
