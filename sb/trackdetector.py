@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import sys
 from sb.gt7telepoint import Point
 from sb.helpers import logPrint
@@ -28,6 +30,12 @@ class TrackInfo:
         self.pitDistance = None
         self.eliminateDistance = None
 
+    def withoutProgress(self) -> TrackInfo:
+        """A copy with its own hits. The lap is shared, because copying all track shapes takes up to a second."""
+        fresh = copy.copy(self)
+        fresh.hits = [False] * len(self.hits)
+        return fresh
+
 class TrackDetector:
     def __init__(self, synchronous: bool = False):
         """Runs in its own thread, or synchronously in addPoint(), so that a replay always has the same result"""
@@ -56,7 +64,7 @@ class TrackDetector:
         self.curLap = Lap()
         self.totalPoints = 0
         self.curLapQueue = Lap()
-        self.tracks = copy.deepcopy(self.loadedTracks)
+        self.tracks = [track.withoutProgress() for track in self.loadedTracks]
         self.cooldown = 1200
 
 
@@ -82,7 +90,7 @@ class TrackDetector:
                     curTrack.eliminateDistance = float(pitfields[1])/2.0
                     logPrint(curTrack.name, "width configuration:", curTrack.eliminateDistance)
             self.loadedTracks.append(curTrack)
-        self.tracks = copy.deepcopy(self.loadedTracks)
+        self.tracks = [track.withoutProgress() for track in self.loadedTracks]
             
 
     def loadTarget (self, fni):
