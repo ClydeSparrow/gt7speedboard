@@ -1,8 +1,7 @@
 import math
-import struct
 from sb.helpers import logPrint
 
-from sb.crypt import salsa20_dec, salsa20_enc
+from sb.packets import iterPackets
 from sb.gt7telepoint import Point
 
 
@@ -108,16 +107,8 @@ def loadLaps(fn):
         logPrint("Load laps:", fn)
         with open(fn, "rb") as f:
             allData = f.read()
-            curIndex = 0
             curLap = -10
-            while curIndex < len(allData):
-                data = allData[curIndex:curIndex + 296]
-                curIndex += 296
-                magic = struct.unpack('i', data[0x00:0x00 + 4])[0] # 0x47375330
-                if magic == 0x47375330:
-                    ddata = data
-                else:
-                    ddata = salsa20_dec(data)
+            for data, ddata in iterPackets(allData):
                 curPoint = Point(ddata, data)
                 if curPoint.current_lap != curLap:
                     curLap = curPoint.current_lap

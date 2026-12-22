@@ -10,7 +10,19 @@ import os
 from PyQt6.QtCore import Qt 
 from PyQt6.QtCore import *
 from PyQt6.QtWidgets import QApplication, QMainWindow, QPushButton, QHBoxLayout, QWidget, QLabel, QVBoxLayout, QGridLayout, QLineEdit, QComboBox, QCheckBox, QDoubleSpinBox, QFileDialog, QSpinBox, QProgressBar
-from sb.crypt import salsa20_dec, salsa20_enc
+from sb.crypt import salsa20_enc
+from sb.packets import CorruptTelemetryError, iterPackets
+
+def readPlainPackets(filename: str) -> list[bytes]:
+    with open(filename, "rb") as f:
+        data = f.read()
+    packets = []
+    try:
+        for _, plain in iterPackets(data):
+            packets.append(plain)
+    except CorruptTelemetryError as e:
+        print(e, "- only the", len(packets), "frames before it can be played")
+    return packets
 
 class GT7Client:
     def __init__(self, ip, port):
@@ -98,11 +110,10 @@ class GT7PlaybackServer:
         print("Running server...")
 
         print("Load", self.filename)
-        f = open(self.filename, "rb")
-        self.allData = f.read()
-        f.close()
-
-        print("Frames:", len(self.allData)/296)
+        packets = readPlainPackets(self.filename)
+        print("Frames:", len(packets))
+        if len(packets) == 0:
+            return
 
         # Create a UDP socket and bind it
         if self.s is None:
@@ -126,7 +137,7 @@ class GT7PlaybackServer:
         hbt = threading.Thread(target = self.checkHeartBeat)
         hbt.start()
 
-        self.curIndex = self.playbackFrom * 296
+        self.curIndex = self.playbackFrom
         self.oldPc = time.perf_counter()
         self.pcCounter = 0
         pktIdCounter = 0
@@ -138,28 +149,23 @@ class GT7PlaybackServer:
                     time.sleep(1/(100*self.fps))
                     pc = time.perf_counter()
 
-                magic = struct.unpack('i', self.allData[self.curIndex + 0x00:self.curIndex + 0x00 + 4])[0] # 0x47375330
-           
-                if magic == 0x47375330:
-                    decr = bytearray(self.allData[self.curIndex:self.curIndex+296])
-                else:
-                    decr = bytearray(salsa20_dec(self.allData[self.curIndex:self.curIndex+296]))
+                decr = bytearray(packets[self.curIndex])
                 newPktId = struct.unpack('i', decr[0x70:0x70+4])[0]
                 struct.pack_into('i', decr, 0x70, pktIdCounter)
                 newNewPktId = struct.unpack('i', decr[0x70:0x70+4])[0]
-                if (self.curIndex//296) % 600 == 0:
-                    print("Serve index", self.curIndex//296, str(round(100*self.curIndex/len(self.allData))) + "%",  "pkt", newPktId, "new pkt", newNewPktId)
-                encr = salsa20_enc(decr, 296)
+                if self.curIndex % 600 == 0:
+                    print("Serve index", self.curIndex, str(round(100*self.curIndex/len(packets))) + "%",  "pkt", newPktId, "new pkt", newNewPktId)
+                encr = salsa20_enc(decr, 296) # 296 is an arbitrary IV seed, not a size
 
                 if not self.simulateFrameDrops or pktIdCounter % 8 == 0:
                     for c in self.clients:
                         self.s.sendto(encr, (self.clients[c].ip, self.clients[c].port))
 
 
-                self.curIndex += 296
-                if self.curIndex >= 296 * self.playbackTo:
+                self.curIndex += 1
+                if self.curIndex >= self.playbackTo:
                     print("Loop")
-                    self.curIndex = 296 * self.playbackFrom
+                    self.curIndex = self.playbackFrom
                 pktIdCounter += 1
 
             except Exception as e:
@@ -245,7 +251,7 @@ class MainWindow(QMainWindow):
 
     def updateDisplay(self):
         if self.server.running:
-            self.startWidget.progress.setValue(round(1000 * self.server.curIndex / (296 * self.startWidget.sLoopB.maximum())))
+            self.startWidget.progress.setValue(round(1000 * self.server.curIndex / self.startWidget.sLoopB.maximum()))
 
 
     def remoteStop(self):
@@ -277,15 +283,13 @@ class MainWindow(QMainWindow):
             self.startWidget.lRec.setText("File: " + chosen[0][chosen[0].rfind("/")+1:])
             self.stop()
             print("Load", self.startWidget.recFile)
-            f = open(self.startWidget.recFile, "rb")
-            allData = f.read()
-            f.close()
+            frameCount = len(readPlainPackets(self.startWidget.recFile))
             self.startWidget.sLoopA.setMinimum(1)
-            self.startWidget.sLoopA.setMaximum(len(allData)//296)
+            self.startWidget.sLoopA.setMaximum(frameCount)
             self.startWidget.sLoopA.setValue(1)
             self.startWidget.sLoopB.setMinimum(1)
-            self.startWidget.sLoopB.setMaximum(len(allData)//296)
-            self.startWidget.sLoopB.setValue(len(allData)//296)
+            self.startWidget.sLoopB.setMaximum(frameCount)
+            self.startWidget.sLoopB.setValue(frameCount)
 
 
     def updateRate(self, rate):

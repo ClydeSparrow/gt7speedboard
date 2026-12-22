@@ -35,7 +35,7 @@ class GT7TelemetryReceiver:
 
     # send heartbeat
     def send_hb(self):
-        send_data = 'A'
+        send_data = '~' # requests 344-byte packets
         #logPrint("Send heartbeat to " + self.ip)
         self.s.sendto(send_data.encode('utf-8'), (self.ip, self.SendPort))
         #logPrint('send heartbeat')

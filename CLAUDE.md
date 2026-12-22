@@ -40,7 +40,7 @@ uv run pyinstaller gt7speedboard-windows.spec      # Windows
 ### Data Flow
 
 1. `GT7TelemetryReceiver` (background thread) receives encrypted UDP packets on port 33740, sends heartbeat to port 33739
-2. Packets decrypted with salsa20 (`sb/crypt.py`), parsed into `Point` objects (296 bytes → ~80 fields)
+2. Packets decrypted with salsa20 (`sb/crypt.py`), parsed into `Point` objects (344 bytes → ~90 fields; 296-byte packets from old files leave the extended fields `None`)
 3. Points queued to main thread via Qt signal
 4. `RuntimeData` (defined in `SpeedBoard for GT7.py`) stores current/previous laps, reference laps, closest point indices
 5. Components receive updates via lifecycle callbacks and update their PyQt6 widgets
@@ -76,7 +76,7 @@ JSON files in `layouts/` define screen arrangements:
 
 ### File Formats
 
-All telemetry stored as 296-byte encrypted packets:
+All telemetry stored as encrypted packets, 344 bytes (heartbeat `~`) or 296 bytes (old files); one file can mix both, so read them with `iterPackets()` (`sb/packets.py`):
 - `.gt7` — Raw telemetry stream (may include paused/menu data)
 - `.gt7lap` — Single lap with boundary packets for accurate timing
 - `.gt7laps` — Multiple laps without duplicate boundaries
@@ -96,6 +96,6 @@ See `file_formats.md` for detailed specs.
 
 ## Communication Protocol
 
-- PlayStation IP required; heartbeat sent every 10s to keep connection alive
+- PlayStation IP required; heartbeat `~` (requests 344-byte packets) sent every 10s to keep connection alive
 - Packets arrive at ~60 FPS (~59.94 Hz, see `indexToTime()`)
 - Salsa20 decryption with key in `sb/crypt.py`

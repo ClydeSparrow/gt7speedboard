@@ -1,8 +1,12 @@
 import struct
 import math
 from datetime import timedelta as td
-from sb.crypt import salsa20_dec, salsa20_enc
+from sb.crypt import PACKET_SIZE_A, PACKET_SIZE_TILDE, salsa20_enc
 from sb.helpers import logPrint
+
+# Starts at 0x128, directly after the 296-byte base packet
+EXTENDED_FORMAT = '<5f2B'
+EXTENDED_FIELD_COUNT = 7
 
 class Point:
 
@@ -12,7 +16,9 @@ class Point:
         self.unknown = {}
 
         unpackFormat = 'ifffffffffffffffIfffffffffffihhiiihhHHhBBBBBBffffffffffffffffffffffffffffffffffffi'
-        unpacked = struct.unpack(unpackFormat,ddata)
+        isExtended = len(ddata) == PACKET_SIZE_TILDE
+        unpacked = struct.unpack(unpackFormat, ddata[:PACKET_SIZE_A] if isExtended else ddata)
+        self.readExtendedFields(ddata[PACKET_SIZE_A:] if isExtended else None)
 
         self.magic = unpacked[0] # 0x47375330
 
@@ -162,8 +168,45 @@ class Point:
 
         self.message = None
 
+    def readExtendedFields(self, extendedRaw: bytes | None) -> None:
+        # Everything after the base packet, including bytes nobody has identified yet. None for 296-byte packets.
+        self.extendedRaw = extendedRaw
+        values = (None,) * EXTENDED_FIELD_COUNT
+        if extendedRaw is not None:
+            values = struct.unpack_from(EXTENDED_FORMAT, extendedRaw)
+        self.steering_angle = values[0] # radians, saturates at +-pi
+        self.steering_velocity = values[1]
+        self.sway = values[2]
+        self.heave = values[3]
+        self.surge = values[4]
+        self.filtered_throttle = None if values[5] is None else values[5] / 2.55
+        self.filtered_brake = None if values[6] is None else values[6] / 2.55
+
+    def recreateExtendedFields(self) -> bytes | bytearray:
+        if self.extendedRaw is None:
+            return b''
+        extended = bytearray(self.extendedRaw)
+        struct.pack_into(EXTENDED_FORMAT, extended, 0,
+                         self.steering_angle, self.steering_velocity, self.sway, self.heave, self.surge,
+                         int(round(self.filtered_throttle * 2.55)), int(round(self.filtered_brake * 2.55)))
+        return extended
+
+    def interpolateExtendedFields(self, other: "Point", alpha: float) -> None:
+        # There is nothing to blend with if either side is a 296-byte packet
+        if self.extendedRaw is None or other.extendedRaw is None:
+            self.readExtendedFields(None)
+            return
+        self.extendedRaw = other.extendedRaw
+        self.steering_angle = alpha * other.steering_angle + (1-alpha) * self.steering_angle
+        self.steering_velocity = alpha * other.steering_velocity + (1-alpha) * self.steering_velocity
+        self.sway = alpha * other.sway + (1-alpha) * self.sway
+        self.heave = alpha * other.heave + (1-alpha) * self.heave
+        self.surge = alpha * other.surge + (1-alpha) * self.surge
+        self.filtered_throttle = alpha * other.filtered_throttle + (1-alpha) * self.filtered_throttle
+        self.filtered_brake = alpha * other.filtered_brake + (1-alpha) * self.filtered_brake
+
     def recreatePackage(self):
-        newPkt = bytearray(296)
+        newPkt = bytearray(PACKET_SIZE_A)
 
         struct.pack_into ('i', newPkt, 0x00, self.magic)
         struct.pack_into ('i', newPkt, 0x70, self.package_id)
@@ -318,14 +361,13 @@ class Point:
 
         struct.pack_into('f', newPkt, 0x100, self.unknown[0x100])
 
-        encr = salsa20_enc(newPkt, 296)
+        newPkt += self.recreateExtendedFields()
+
+        encr = salsa20_enc(newPkt, 296) # 296 is an arbitrary IV seed, not a size
         self.raw = encr
 
 
     def interpolate(self, other, alpha):
-
-        newdat = bytearray(296)
-
         self.magic = other.magic
         self.package_id = int(alpha * other.package_id + (1-alpha) * self.package_id)
         self.best_lap = other.best_lap
@@ -460,6 +502,7 @@ class Point:
 
         self.unknown[0x100] = ( alpha * other.unknown[0x100] + (1-alpha) * self.unknown[0x100])
 
+        self.interpolateExtendedFields(other, alpha)
 
         self.recreatePackage()
 

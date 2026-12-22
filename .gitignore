@@ -31,3 +31,4 @@ salsatest.py
 
 # uv
 /.venv
+*.cap
