@@ -16,7 +16,8 @@ BRAKE_PRESSED_PERCENT = 5.0
 BRAKE_RELEASE_GAP_FRAMES = 12
 BRAKE_POINT_THRESHOLD_M = 5.0
 SPEED_THRESHOLD_KMH = 5.0
-GAINED_TIME_THRESHOLD_MS = 50.0
+# A smaller difference, gained or lost, counts as on pace
+ON_PACE_THRESHOLD_MS = 50.0
 
 
 @dataclass
@@ -39,6 +40,10 @@ class LapComparison:
     corner_count: int
     corners: list[CornerSegment]
     deltas: list[CornerDelta]
+
+    @property
+    def has_reference(self) -> bool:
+        return bool(self.deltas) or len(self.corners) < self.corner_count
 
 
 @dataclass(frozen=True)
@@ -233,8 +238,9 @@ def _classify(
     exit_speed_delta: float,
     brake_point_delta: float | None,
 ) -> str:
-    if time_delta < -GAINED_TIME_THRESHOLD_MS:
+    if time_delta < -ON_PACE_THRESHOLD_MS:
         return "GAINED TIME"
+    # Small losses keep their reason, because driving tips can be set to start below the threshold
     if time_delta <= 0:
         return "ON PACE"
     if brake_point_delta is not None and brake_point_delta < -BRAKE_POINT_THRESHOLD_M:

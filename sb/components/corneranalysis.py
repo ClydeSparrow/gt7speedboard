@@ -3,16 +3,121 @@ from PyQt6.QtWidgets import *
 from PyQt6.QtCore import *
 
 import sb.component
-from sb.helpers import msToTime
-from sb.analysis.lap_comparator import CornerDelta
+from sb.analysis.corner_report import (
+    COLUMNS,
+    CornerRow,
+    Tone,
+    biggest_loss_message,
+    build_rows,
+    format_seconds_delta,
+    lap_split_text,
+)
+from sb.analysis.lap_comparator import LapComparison
 
-COLUMNS = ["T#", "Entry", "Apex", "Exit", "Time", "\u0394 Time", "\u0394 Brake", "Tip"]
-GREEN = QColor("#0f0")
-RED = QColor("#f00")
-YELLOW = QColor("#ff0")
+TONE_COLORS = {
+    Tone.NEUTRAL: QColor("#aaa"),
+    Tone.GAIN: QColor("#0f0"),
+    Tone.LOSS: QColor("#ff6b6b"),
+}
+PAGE_MARGIN = 12
+MIN_FONT_POINT_SIZE = 12
+MAX_ROW_LINE_HEIGHTS = 2.0
+CELL_PADDING_CHARS = 2
+MESSAGE_DELAY_MS = 1500
+MESSAGE_DURATION_S = 3
 
-LOSS_CLASSIFICATIONS = {"BRAKED EARLY", "SLOW APEX", "SLOW ENTRY", "SLOW EXIT", "LOST TIME"}
-GAIN_CLASSIFICATIONS = {"GAINED TIME", "ON PACE"}
+
+class CornerTable(QTableWidget):
+    """Display-only table that sizes its rows and font so that all corners are visible."""
+
+    def __init__(self, cfg, preferred_point_size: int) -> None:
+        super().__init__(0, len(COLUMNS))
+        self.preferred_point_size = preferred_point_size
+        self.highlight = QBrush(cfg.brightBackgroundColor)
+        self.setHorizontalHeaderLabels(COLUMNS)
+        self.verticalHeader().hide()
+        self.verticalHeader().setMinimumSectionSize(1)
+        self.horizontalHeader().setMinimumSectionSize(1)
+        self.horizontalHeader().setStretchLastSection(True)
+        self.horizontalHeader().setSectionsClickable(False)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self.setSelectionMode(QTableWidget.SelectionMode.NoSelection)
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self._apply_colors(cfg)
+
+    def _apply_colors(self, cfg) -> None:
+        background, foreground = cfg.backgroundColor.name(), cfg.foregroundColor.name()
+        grid = cfg.brightBackgroundColor.lighter(150).name()
+        # The native macOS header ignores the palette
+        self.setStyleSheet(
+            f"QTableWidget {{ background: {background}; color: {foreground};"
+            f" gridline-color: {grid}; border: none; }}"
+            f"QHeaderView, QHeaderView::section {{ background: {background}; color: {foreground};"
+            f" border: none; }}"
+            f"QHeaderView::section {{ border-bottom: 2px solid {foreground}; }}"
+        )
+
+    def show_rows(self, rows: list[CornerRow]) -> None:
+        self.setRowCount(len(rows))
+        for index, row in enumerate(rows):
+            for column, cell in enumerate(row.cells):
+                item = QTableWidgetItem(cell.text)
+                item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+                if cell.tone in TONE_COLORS:
+                    item.setForeground(TONE_COLORS[cell.tone])
+                if row.highlighted:
+                    item.setBackground(self.highlight)
+                self.setItem(index, column, item)
+        self._fit()
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self._fit()
+
+    def _fit(self) -> None:
+        """Uses the largest font, up to the preferred one, with which everything fits."""
+        font = self.font()
+        font.setBold(True)
+        smallest = min(MIN_FONT_POINT_SIZE, self.preferred_point_size)
+        for point_size in range(self.preferred_point_size, smallest - 1, -1):
+            font.setPointSize(point_size)
+            metrics = QFontMetrics(font)
+            widths = self._column_widths(metrics)
+            rows_height = self.height() - self._header_height(metrics)
+            if sum(widths) <= self.width() and self.rowCount() * metrics.height() <= rows_height:
+                break
+        self._apply_layout(font, widths, rows_height)
+
+    def _apply_layout(self, bold_font: QFont, widths: list[int], rows_height: int) -> None:
+        metrics = QFontMetrics(bold_font)
+        self.horizontalHeader().setFixedHeight(self._header_height(metrics))
+        for column, width in enumerate(widths):
+            self.setColumnWidth(column, width)
+            # The style sheet overrides a font set on the header itself
+            self.horizontalHeaderItem(column).setFont(bold_font)
+
+        plain_font = QFont(bold_font)
+        plain_font.setBold(False)
+        tallest = int(metrics.height() * MAX_ROW_LINE_HEIGHTS)
+        row_height = min(max(rows_height // max(self.rowCount(), 1), metrics.height()), tallest)
+        for row in range(self.rowCount()):
+            self.setRowHeight(row, row_height)
+            for column in range(self.columnCount()):
+                item = self.item(row, column)
+                item.setFont(bold_font if item.background() == self.highlight else plain_font)
+
+    def _column_widths(self, metrics: QFontMetrics) -> list[int]:
+        padding = CELL_PADDING_CHARS * metrics.horizontalAdvance("0")
+        return [
+            padding + max(metrics.horizontalAdvance(text) for text in (
+                title, *(self.item(row, column).text() for row in range(self.rowCount()))))
+            for column, title in enumerate(COLUMNS)
+        ]
+
+    @staticmethod
+    def _header_height(metrics: QFontMetrics) -> int:
+        return round(metrics.height() * 1.25)
 
 
 class CornerAnalysis(sb.component.Component):
@@ -26,62 +131,39 @@ class CornerAnalysis(sb.component.Component):
 
     def __init__(self, cfg, data, callbacks):
         super().__init__(cfg, data, callbacks)
-        self.last_deltas: list[CornerDelta] = []
-        self.last_corners = []
-        self.corner_count: int = 0
+        self.comparison: LapComparison | None = None
         self.lap_number: int = 0
         self.lap_delta_ms: float = 0.0
 
     def getWidget(self):
-        self.scrollArea = QScrollArea()
-        self.scrollArea.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.scrollArea.setFrameShape(QFrame.Shape.NoFrame)
-        self.scrollArea.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
-        self.scrollArea.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.scrollArea.setWidgetResizable(True)
+        page = QWidget()
+        page.setAutoFillBackground(True)
+        pal = page.palette()
+        pal.setColor(QPalette.ColorRole.Window, self.cfg.backgroundColor)
+        pal.setColor(QPalette.ColorRole.WindowText, self.cfg.foregroundColor)
+        page.setPalette(pal)
 
-        self.contentWidget = QWidget()
-        self.mainLayout = QVBoxLayout(self.contentWidget)
-        self.mainLayout.setContentsMargins(20, 20, 20, 20)
-        self.mainLayout.setSpacing(20)
-
-        self.summaryLabel = QLabel("No data yet")
-        font = self.summaryLabel.font()
-        font.setPointSize(self.fontSizeLarge())
-        font.setBold(True)
-        self.summaryLabel.setFont(font)
-        pal = self.summaryLabel.palette()
-        pal.setColor(self.summaryLabel.foregroundRole(), self.cfg.foregroundColor)
-        self.summaryLabel.setPalette(pal)
-        self.mainLayout.addWidget(self.summaryLabel)
-
-        self.cornerTable = QTableWidget()
-        self.cornerTable.setColumnCount(len(COLUMNS))
-        self.cornerTable.setHorizontalHeaderLabels(COLUMNS)
-        self.cornerTable.horizontalHeader().setStretchLastSection(True)
-        self.cornerTable.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
-        self.cornerTable.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
-        self.cornerTable.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
-        font = self.cornerTable.font()
-        font.setPointSize(self.fontSizeSmall())
-        self.cornerTable.setFont(font)
-
-        headerFont = self.cornerTable.horizontalHeader().font()
-        headerFont.setBold(True)
-        headerFont.setPointSize(self.fontSizeSmall())
-        self.cornerTable.horizontalHeader().setFont(headerFont)
-
-        pal = self.cornerTable.palette()
-        pal.setColor(self.cornerTable.backgroundRole(), self.cfg.backgroundColor)
-        pal.setColor(self.cornerTable.foregroundRole(), self.cfg.foregroundColor)
-        self.cornerTable.setPalette(pal)
-
-        self.mainLayout.addWidget(self.cornerTable)
-        self.mainLayout.addStretch()
-
-        self.scrollArea.setWidget(self.contentWidget)
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(PAGE_MARGIN, PAGE_MARGIN, PAGE_MARGIN, PAGE_MARGIN)
+        layout.setSpacing(PAGE_MARGIN // 2)
+        self.summaryLabel = self._make_label(self.fontSizeLarge(), pal)
+        self.splitLabel = self._make_label(self.fontSizeSmall(), pal)
+        self.cornerTable = CornerTable(self.cfg, self.fontSizeSmall())
+        layout.addWidget(self.summaryLabel)
+        layout.addWidget(self.splitLabel)
+        layout.addWidget(self.cornerTable, 1)
         self.updateDisplay()
-        return self.scrollArea
+        return page
+
+    def _make_label(self, point_size: int, palette: QPalette) -> QLabel:
+        label = QLabel()
+        label.setPalette(palette)
+        label.setWordWrap(True)
+        font = label.font()
+        font.setPointSize(point_size)
+        font.setBold(True)
+        label.setFont(font)
+        return label
 
     def completedLap(self, curPoint, lastLap, isFullLap):
         if not isFullLap or not lastLap.valid:
@@ -95,139 +177,39 @@ class CornerAnalysis(sb.component.Component):
         if comparison.corner_count == 0:
             return
 
-        self.last_corners = comparison.corners
-        self.last_deltas = comparison.deltas
-        self.corner_count = comparison.corner_count
+        self.comparison = comparison
         self.lap_number = len(self.data.previousLaps)
         if best_lap is not None:
             # lastLap has no lap time, only the stored copy does
             self.lap_delta_ms = self.data.previousLaps[-1].time - best_lap.time
         self.updateDisplay()
 
-        if self.last_deltas:
-            worst = max(self.last_deltas, key=lambda d: d.time_delta_ms)
-            if worst.time_delta_ms > 50:
-                msg = f"T{worst.corner_id}: {worst.classification}"
-                QTimer.singleShot(1500, lambda: self.callbacks.showUiMsg(msg, 3))
+        msg = biggest_loss_message(comparison.deltas)
+        if msg is not None:
+            QTimer.singleShot(MESSAGE_DELAY_MS, lambda: self.callbacks.showUiMsg(msg, MESSAGE_DURATION_S))
 
     def newSession(self):
-        self.last_deltas = []
-        self.last_corners = []
-        self.corner_count = 0
+        self.comparison = None
         self.updateDisplay()
 
     def updateDisplay(self):
         if not hasattr(self, 'summaryLabel'):
             return
 
-        if self.corner_count == 0:
-            self.summaryLabel.setText("No laps completed yet")
-            self.cornerTable.setRowCount(0)
-            return
+        summary, split = self._heading()
+        self.summaryLabel.setText(summary)
+        self.splitLabel.setText(split)
+        self.cornerTable.show_rows(build_rows(self.comparison) if self.comparison else [])
 
-        num_corners = self.corner_count
-        if self.last_deltas:
-            sign = "+" if self.lap_delta_ms >= 0 else ""
-            self.summaryLabel.setText(
-                f"Lap {self.lap_number}: {num_corners} corners | vs Best: {sign}{self.lap_delta_ms/1000:.3f}s"
-            )
-        else:
-            self.summaryLabel.setText(
-                f"Lap {self.lap_number}: {num_corners} corners"
-            )
-
-        delta_by_id = {d.corner_id: d for d in self.last_deltas}
-        worst_corner_id = None
-        if self.last_deltas:
-            worst_corner_id = max(self.last_deltas, key=lambda d: d.time_delta_ms).corner_id
-
-        self.cornerTable.setRowCount(num_corners)
-        corner_by_id = {c.corner_id: c for c in self.last_corners}
-        for row in range(num_corners):
-            corner_id = row + 1
-            corner = corner_by_id.get(corner_id)
-            if corner is None:
-                self._populate_missing_row(row, corner_id)
-                continue
-            self._populate_row(row, corner, delta_by_id.get(corner_id), corner_id == worst_corner_id)
-
-        self.cornerTable.resizeColumnsToContents()
-
-    def _populate_row(self, row, corner, delta, is_worst):
-        items = [
-            self._make_item(f"T{corner.corner_id}"),
-            self._make_item(f"{corner.entry_speed:.0f}"),
-            self._make_item(f"{corner.apex_speed:.0f}"),
-            self._make_item(f"{corner.exit_speed:.0f}"),
-            self._make_item(f"{corner.time_ms/1000:.3f}s"),
-            self._make_delta_time_item(delta),
-            self._make_delta_brake_item(delta),
-            self._make_tip_item(delta),
-        ]
-
-        for col, item in enumerate(items):
-            if is_worst and delta is not None and delta.time_delta_ms > 50:
-                font = item.font()
-                font.setBold(True)
-                item.setFont(font)
-            self.cornerTable.setItem(row, col, item)
-
-    def _populate_missing_row(self, row, corner_id):
-        self.cornerTable.setItem(row, 0, self._make_item(f"T{corner_id}"))
-        for col in range(1, len(COLUMNS)):
-            self.cornerTable.setItem(row, col, self._make_item("\u2014"))
-
-    def _make_item(self, text):
-        item = QTableWidgetItem(text)
-        item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
-        return item
-
-    def _make_delta_time_item(self, delta):
-        if delta is None:
-            return self._make_item("\u2014")
-
-        ms = delta.time_delta_ms
-        sign = "+" if ms >= 0 else ""
-        item = self._make_item(f"{sign}{ms/1000:.3f}s")
-
-        if ms > 0:
-            item.setForeground(RED)
-        elif ms < 0:
-            item.setForeground(GREEN)
-        else:
-            item.setForeground(YELLOW)
-
-        return item
-
-    def _make_delta_brake_item(self, delta):
-        if delta is None or delta.brake_point_delta_m is None:
-            return self._make_item("\u2014")
-
-        m = delta.brake_point_delta_m
-        sign = "+" if m > 0 else ""
-        item = self._make_item(f"{sign}{m:.1f}m")
-
-        if m < 0:
-            item.setForeground(RED)
-        elif m > 0:
-            item.setForeground(GREEN)
-        else:
-            item.setForeground(YELLOW)
-
-        return item
-
-    def _make_tip_item(self, delta):
-        if delta is None:
-            return self._make_item("\u2014")
-
-        item = self._make_item(delta.classification)
-
-        if delta.classification in GAIN_CLASSIFICATIONS:
-            item.setForeground(GREEN)
-        elif delta.classification in LOSS_CLASSIFICATIONS:
-            item.setForeground(RED)
-
-        return item
+    def _heading(self) -> tuple[str, str]:
+        if self.comparison is None:
+            return "No laps completed yet", ""
+        if not self.comparison.has_reference:
+            return f"Lap {self.lap_number}: {self.comparison.corner_count} corners", "No best lap to compare with yet"
+        return (
+            f"Lap {self.lap_number}: {format_seconds_delta(self.lap_delta_ms)} vs best",
+            lap_split_text(self.lap_delta_ms, self.comparison),
+        )
 
     def defaultTitle(self):
         return "Corner Analysis"

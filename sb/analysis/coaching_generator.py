@@ -28,7 +28,7 @@ class CoachingMessage:
     corner_id: int
 
 
-def _build_message_text(delta: CornerDelta) -> str:
+def build_advice_text(delta: CornerDelta) -> str:
     template = CLASSIFICATION_TEXT.get(delta.classification, f"PUSH T{delta.corner_id}")
     text = template.format(corner_id=delta.corner_id)
 
@@ -71,7 +71,7 @@ def generate_coaching_messages(
 
         point = lap_points[placement_index]
         position = (point.position_x, point.position_y, point.position_z)
-        text = _build_message_text(delta)
+        text = build_advice_text(delta)
 
         messages.append((
             placement_index,
