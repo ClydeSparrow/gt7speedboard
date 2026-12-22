@@ -9,29 +9,29 @@ SpeedBoard for GT7 is a PyQt6 telemetry dashboard for Gran Turismo 7. It receive
 ## Running Applications
 
 ```bash
-python "SpeedBoard for GT7.py"       # Main dashboard (requires PlayStation IP or playback server)
-python gt7playbackserver.py           # Virtual PS server replaying recorded telemetry (use 127.0.0.1)
-python graphicallapcomparison.py      # Visual lap comparison tool
-python gt7tocsv.py                    # Export telemetry to CSV
-python gt7toxl.py                     # Export telemetry to Excel
-python laptotrack.py                  # Convert lap data to track format
+uv run python "SpeedBoard for GT7.py"       # Main dashboard (requires PlayStation IP or playback server)
+uv run python gt7playbackserver.py           # Virtual PS server replaying recorded telemetry (use 127.0.0.1)
+uv run python graphicallapcomparison.py      # Visual lap comparison tool
+uv run python gt7tocsv.py                    # Export telemetry to CSV
+uv run python gt7toxl.py                     # Export telemetry to Excel
+uv run python laptotrack.py                  # Convert lap data to track format
 ```
 
 ## Dependencies
 
 ```bash
-pip install -r requirements.txt
+uv sync
 ```
 
-Main: PyQt6, salsa20, pycryptodome, wakepy, pillow, requests
+Python 3.14, managed by uv (`pyproject.toml`, `uv.lock`). Runtime: PyQt6, pycryptodome, wakepy, requests. Dev group: pytest, pyinstaller, pillow.
 
 ## Building Executables
 
 PyInstaller with platform-specific spec files:
 
 ```bash
-pyinstaller gt7speedboard-mac.spec          # macOS
-pyinstaller gt7speedboard-windows.spec      # Windows
+uv run pyinstaller gt7speedboard-mac.spec          # macOS
+uv run pyinstaller gt7speedboard-windows.spec      # Windows
 # Same pattern for graphicallapcomparison-* and gt7playbackserver-*
 ```
 
@@ -92,7 +92,7 @@ See `file_formats.md` for detailed specs.
 - `logPrint()` adds file:line:function context to print output
 - Car lookup via `cars.csv`/`makers.csv` with macOS bundle path fallback
 - No `__init__.py` in `sb/` — modules imported directly
-- No tests present in codebase
+- Tests live in `tests/`; run with `uv run pytest`
 
 ## Communication Protocol
 

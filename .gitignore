@@ -28,3 +28,6 @@ salsatest.py
 # Dolt database files (added by bd init)
 .dolt/
 *.db
+
+# uv
+/.venv

@@ -1,0 +1,25 @@
+[project]
+name = "gt7speedboard"
+version = "0.0.0"
+description = "SpeedBoard for GT7: PyQt6 telemetry dashboard for Gran Turismo 7"
+requires-python = ">=3.14"
+dependencies = [
+    "PyQt6>=6.10",
+    "wakepy>=1.0",
+    "pycryptodome>=3.21",
+    "requests>=2.32.4",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8",
+    "pyinstaller>=6.15",
+    "pillow>=12",
+]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
