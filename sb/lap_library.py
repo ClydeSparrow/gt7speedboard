@@ -19,7 +19,7 @@ import struct
 import sys
 import tempfile
 import unicodedata
-from collections.abc import Callable, Collection, Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import closing, contextmanager
 from dataclasses import dataclass, fields
 from datetime import UTC, datetime
@@ -76,8 +76,7 @@ CREATE TABLE IF NOT EXISTS laps (
      "ALTER TABLE laps ADD COLUMN tyre_temp_average TEXT",
      "ALTER TABLE laps ADD COLUMN tyre_temp_peak TEXT",
      "ALTER TABLE laps ADD COLUMN tyre_age_laps INTEGER",
-     "ALTER TABLE laps ADD COLUMN end_position INTEGER",
-     "ALTER TABLE laps ADD COLUMN tyre_label TEXT"),
+     "ALTER TABLE laps ADD COLUMN end_position INTEGER"),
 )
 
 logger = logging.getLogger(__name__)
@@ -137,7 +136,6 @@ class LapExtras:
     tyre_temp_peak: PerTyre | None = None
     tyre_age_laps: int | None = None
     end_position: int | None = None
-    tyre_label: str | None = None  # typed by the user, because telemetry does not report the compound
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -388,12 +386,6 @@ class _LapIndex:
         if not changed:
             raise LapNotFoundError(f"No lap with id {lap_id}")
 
-    def set_tyre_label(self, lap_ids: Collection[int], label: str | None) -> None:
-        with self._transaction() as db:
-            for lap_id in lap_ids:
-                if not db.execute("UPDATE laps SET tyre_label = ? WHERE id = ?", (label, lap_id)).rowcount:
-                    raise LapNotFoundError(f"No lap with id {lap_id}")
-
     def delete(self, lap_id: int) -> None:
         with self._transaction() as db:
             db.execute("DELETE FROM laps WHERE id = ?", (lap_id,))
@@ -433,12 +425,7 @@ def _extra_values(extras: LapExtras) -> dict[str, object]:
     for name, value in values.items():
         if isinstance(value, PerTyre):
             values[name] = json.dumps(value)
-    values["tyre_label"] = _clean_label(extras.tyre_label)
     return values
-
-
-def _clean_label(label: str | None) -> str | None:
-    return (label or "").strip() or None
 
 
 def _summarise(laps: list[LapRecord]) -> SessionSummary:
@@ -540,10 +527,6 @@ class LapLibrary:
 
     def unreject(self, lap_id: int) -> None:
         self._index.set_rejected(lap_id, False)
-
-    def set_tyre_label(self, lap_ids: Collection[int], label: str | None) -> None:
-        """Label all given laps, or none if one of them does not exist. A blank label clears it."""
-        self._index.set_tyre_label(lap_ids, _clean_label(label))
 
     def delete(self, lap_id: int) -> None:
         """Delete the lap and its file for good. If the file cannot be deleted, the lap stays."""

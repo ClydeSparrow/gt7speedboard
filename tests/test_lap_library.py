@@ -59,7 +59,6 @@ EXTRAS = LapExtras(
     tyre_temp_peak=PerTyre(90.0, 91.0, 100.0, 101.0),
     tyre_age_laps=3,
     end_position=8,
-    tyre_label="RM",
 )
 
 
@@ -328,24 +327,6 @@ def test_should_return_extras_as_given(library: LapLibrary, extras: LapExtras) -
     library.add(_lap(), MONZA, "s1", extras=extras)
 
     assert _extras_of(library.best(MONZA, CAR)) == extras
-
-
-def test_should_change_tyre_label_of_given_laps_only(library: LapLibrary) -> None:
-    first, second, other = (library.add(_lap(start=100 * i), MONZA, "s1", extras=EXTRAS).id for i in range(3))
-
-    library.set_tyre_label([first, second], " RH ")
-    library.set_tyre_label([second], " ")
-
-    assert {r.id: r.tyre_label for r in library.laps()} == {first: "RH", second: None, other: "RM"}
-
-
-def test_should_label_no_lap_when_one_does_not_exist(library: LapLibrary) -> None:
-    lap_id = library.add(_lap(), MONZA, "s1").id
-
-    with pytest.raises(LapNotFoundError):
-        library.set_tyre_label([lap_id, 999], "RH")
-
-    assert library.best(MONZA, CAR).tyre_label is None
 
 
 def _index_version(directory: Path) -> int:
