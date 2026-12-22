@@ -228,9 +228,6 @@ class MainWindow(ColorMainWidget):
 
         self.cfg.recordingEnabled = self.startWindow.recordingEnabled.isChecked()
         self.cfg.messagesEnabled = self.startWindow.messagesEnabled.isChecked()
-        self.cfg.coachingEnabled = self.startWindow.coachingEnabled.isChecked()
-        self.cfg.maxCoachingMessages = self.startWindow.maxCoachingMessages.value()
-        self.cfg.coachingMinTimeLoss = self.startWindow.coachingMinTimeLoss.value()
         self.cfg.sessionName = self.startWindow.sessionName.text()
         saveSessionName = self.startWindow.saveSessionName.isChecked()
         self.cfg.storageLocation = self.startWindow.storageLocation
@@ -248,7 +245,11 @@ class MainWindow(ColorMainWidget):
         self.cfg.initialBigCountdownBrakepoint = self.cfg.bigCountdownBrakepoint
         self.cfg.switchToBestLap = self.startWindow.switchToBestLap.isChecked()
         self.cfg.optimizedSeed = self.startWindow.optimizedSeed.currentIndex()
-        
+
+        self.cfg.coachingEnabled = self.startWindow.coachingEnabled.isChecked()
+        self.cfg.maxCoachingMessages = self.startWindow.maxCoachingMessages.value()
+        self.cfg.coachingMinTimeLoss = self.startWindow.coachingMinTimeLoss.value()
+
         self.cfg.fuelMultiplier = self.startWindow.fuelMultiplier.value()
         self.cfg.maxFuelConsumption = self.startWindow.maxFuelConsumption.value()
         self.cfg.fuelWarning = self.startWindow.fuelWarning.value()

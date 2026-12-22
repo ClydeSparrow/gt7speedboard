@@ -9,9 +9,25 @@ if TYPE_CHECKING:
 
 TELEMETRY_FPS = 59.94
 MS_PER_FRAME = 1000.0 / TELEMETRY_FPS
-CHICANE_MERGE_FRAMES = 30
+
+# Heading-based detection
+HEADING_RATE_THRESHOLD_DEG_S = 1.5
+MIN_HEADING_CHANGE_DEG = 8.0
+SMOOTHING_WINDOW = 5
+MIN_TURNING_FRAMES = 8
+DIRECTION_REVERSAL_GAP_FRAMES = 6
+LOW_SPEED_CUTOFF_KMH = 5.0
+
+# Entry/exit refinement
+ENTRY_LOOKBACK_FRAMES = 30
+EXIT_LOOKFORWARD_FRAMES = 15
 SUSTAINED_THROTTLE_FRAMES = 5
-STRAIGHT_LOOKBACK_FRAMES = 10
+
+# Merge policy
+DOUBLE_APEX_MERGE_FRAMES = 10
+MIN_STRAIGHT_HEADING_FRAMES = 12
+
+# General
 MIN_LAP_POINTS = 60
 
 
@@ -38,103 +54,205 @@ def segment_corners(
     if len(lap_points) < MIN_LAP_POINTS:
         return []
 
+    rates = _compute_heading_rates(lap_points)
+    smoothed = _smooth_rates(rates)
+
     raw_corners = _detect_raw_corners(
-        lap_points, brake_threshold, throttle_threshold, min_corner_frames
+        lap_points, smoothed, brake_threshold, throttle_threshold, min_corner_frames
     )
     if not raw_corners:
         return []
 
-    merged = _merge_chicanes(raw_corners, lap_points)
+    merged = _merge_chicanes(raw_corners, lap_points, smoothed)
     return _build_segments(merged, lap_points)
 
 
-def _was_on_straight(
+def _compute_heading(point: Point) -> float:
+    return math.atan2(point.velocity_x, point.velocity_z)
+
+
+def _wrap_angle(delta: float) -> float:
+    if delta > math.pi:
+        delta -= 2 * math.pi
+    elif delta < -math.pi:
+        delta += 2 * math.pi
+    return delta
+
+
+def _compute_heading_rates(points: list[Point]) -> list[float]:
+    rates: list[float] = [0.0]
+    for i in range(1, len(points)):
+        if (points[i].car_speed < LOW_SPEED_CUTOFF_KMH
+                or points[i - 1].car_speed < LOW_SPEED_CUTOFF_KMH):
+            rates.append(0.0)
+            continue
+
+        h1 = _compute_heading(points[i - 1])
+        h2 = _compute_heading(points[i])
+        delta = _wrap_angle(h2 - h1)
+
+        rates.append(math.degrees(delta) * TELEMETRY_FPS)
+
+    return rates
+
+
+def _smooth_rates(
+    rates: list[float], window: int = SMOOTHING_WINDOW
+) -> list[float]:
+    n = len(rates)
+    half = window // 2
+    smoothed: list[float] = []
+
+    for i in range(n):
+        start = max(0, i - half)
+        end = min(n, i + half + 1)
+        smoothed.append(sum(rates[start:end]) / (end - start))
+
+    return smoothed
+
+
+def _detect_turning_zones(
+    smooth_rates: list[float], points: list[Point]
+) -> list[tuple[int, int]]:
+    turning = [abs(r) > HEADING_RATE_THRESHOLD_DEG_S for r in smooth_rates]
+    raw_zones = _group_contiguous(turning)
+    split_zones = _split_at_reversals(raw_zones, smooth_rates)
+    return _filter_zones(split_zones, smooth_rates)
+
+
+def _group_contiguous(flags: list[bool]) -> list[tuple[int, int]]:
+    zones: list[tuple[int, int]] = []
+    start = None
+
+    for i, on in enumerate(flags):
+        if on and start is None:
+            start = i
+        elif not on and start is not None:
+            zones.append((start, i - 1))
+            start = None
+
+    if start is not None:
+        zones.append((start, len(flags) - 1))
+
+    return zones
+
+
+def _split_at_reversals(
+    zones: list[tuple[int, int]], rates: list[float]
+) -> list[tuple[int, int]]:
+    result: list[tuple[int, int]] = []
+
+    for start, end in zones:
+        splits = _find_reversal_splits(rates, start, end)
+        if not splits:
+            result.append((start, end))
+            continue
+
+        prev = start
+        for s in splits:
+            if s > prev:
+                result.append((prev, s - 1))
+            prev = s
+        if prev <= end:
+            result.append((prev, end))
+
+    return result
+
+
+def _find_reversal_splits(
+    rates: list[float], start: int, end: int
+) -> list[int]:
+    splits: list[int] = []
+    sign = 1 if rates[start] >= 0 else -1
+    opposite_run = 0
+
+    for i in range(start + 1, end + 1):
+        current_sign = 1 if rates[i] >= 0 else -1
+        if current_sign != sign:
+            opposite_run += 1
+        else:
+            opposite_run = 0
+
+        if opposite_run >= DIRECTION_REVERSAL_GAP_FRAMES:
+            split_point = i - DIRECTION_REVERSAL_GAP_FRAMES + 1
+            splits.append(split_point)
+            sign = current_sign
+            opposite_run = 0
+
+    return splits
+
+
+def _filter_zones(
+    zones: list[tuple[int, int]], rates: list[float]
+) -> list[tuple[int, int]]:
+    filtered: list[tuple[int, int]] = []
+
+    for start, end in zones:
+        if end - start + 1 < MIN_TURNING_FRAMES:
+            continue
+        cumulative = sum(rates[start:end + 1]) / TELEMETRY_FPS
+        if abs(cumulative) < MIN_HEADING_CHANGE_DEG:
+            continue
+        filtered.append((start, end))
+
+    return filtered
+
+
+def _refine_entry(
     points: list[Point],
-    index: int,
+    zone_start: int,
+    brake_threshold: float,
     throttle_threshold: float,
-) -> bool:
-    lookback = min(STRAIGHT_LOOKBACK_FRAMES, index)
-    if lookback == 0:
-        return True
-    return any(
-        points[i].throttle > throttle_threshold
-        for i in range(index - lookback, index)
-    )
+) -> int:
+    earliest = max(0, zone_start - ENTRY_LOOKBACK_FRAMES)
+
+    for i in range(zone_start - 1, earliest - 1, -1):
+        if points[i].brake > brake_threshold:
+            continue
+        if points[i].throttle > throttle_threshold:
+            return i + 1
+
+    return earliest
+
+
+def _refine_exit(
+    points: list[Point],
+    zone_end: int,
+    throttle_threshold: float,
+    num_points: int,
+) -> int:
+    limit = min(num_points, zone_end + EXIT_LOOKFORWARD_FRAMES + 1)
+
+    for i in range(zone_end, limit):
+        if _is_sustained_throttle(points, i, throttle_threshold, num_points):
+            return i
+
+    return min(zone_end, num_points - 1)
 
 
 def _detect_raw_corners(
     points: list[Point],
+    smoothed: list[float],
     brake_threshold: float,
     throttle_threshold: float,
     min_corner_frames: int,
 ) -> list[tuple[int, int, int]]:
-    """Returns list of (entry_index, apex_index, exit_index) tuples."""
+    zones = _detect_turning_zones(smoothed, points)
+
     corners: list[tuple[int, int, int]] = []
-    i = 1
     num_points = len(points)
 
-    while i < num_points:
-        if not _is_brake_on_event(points, i, brake_threshold, throttle_threshold):
-            i += 1
+    for zone_start, zone_end in zones:
+        entry = _refine_entry(points, zone_start, brake_threshold, throttle_threshold)
+        exit_idx = _refine_exit(points, zone_end, throttle_threshold, num_points)
+
+        if exit_idx - entry < min_corner_frames:
             continue
 
-        entry_index = i
-        apex_index = _find_apex(points, entry_index, throttle_threshold, num_points)
-        exit_index = _find_exit(points, apex_index, throttle_threshold, num_points)
-
-        if exit_index - entry_index < min_corner_frames:
-            i = exit_index + 1
-            continue
-
-        corners.append((entry_index, apex_index, exit_index))
-        i = exit_index + 1
+        apex = _find_min_speed_index(points, entry, exit_idx)
+        corners.append((entry, apex, exit_idx))
 
     return corners
-
-
-def _is_brake_on_event(
-    points: list[Point],
-    index: int,
-    brake_threshold: float,
-    throttle_threshold: float,
-) -> bool:
-    if points[index].brake <= brake_threshold:
-        return False
-    if points[index - 1].brake > brake_threshold:
-        return False
-    return _was_on_straight(points, index, throttle_threshold)
-
-
-def _find_apex(
-    points: list[Point],
-    entry_index: int,
-    throttle_threshold: float,
-    num_points: int,
-) -> int:
-    min_speed = points[entry_index].car_speed
-    apex = entry_index
-
-    for i in range(entry_index + 1, num_points):
-        if points[i].car_speed < min_speed:
-            min_speed = points[i].car_speed
-            apex = i
-        if _is_sustained_throttle(points, i, throttle_threshold, num_points):
-            break
-
-    return apex
-
-
-def _find_exit(
-    points: list[Point],
-    apex_index: int,
-    throttle_threshold: float,
-    num_points: int,
-) -> int:
-    for i in range(apex_index, num_points):
-        if _is_sustained_throttle(points, i, throttle_threshold, num_points):
-            return i
-
-    return num_points - 1
 
 
 def _is_sustained_throttle(
@@ -155,6 +273,7 @@ def _is_sustained_throttle(
 def _merge_chicanes(
     corners: list[tuple[int, int, int]],
     points: list[Point],
+    smoothed: list[float],
 ) -> list[tuple[int, int, int]]:
     if not corners:
         return []
@@ -163,7 +282,14 @@ def _merge_chicanes(
 
     for entry, apex, exit_idx in corners[1:]:
         prev_entry, prev_apex, prev_exit = merged[-1]
-        if entry - prev_exit <= CHICANE_MERGE_FRAMES:
+        gap = entry - prev_exit
+
+        if gap < 0 and _same_direction(smoothed, prev_entry, prev_exit, entry, exit_idx):
+            combined_apex = _find_min_speed_index(points, prev_entry, exit_idx)
+            merged[-1] = (prev_entry, combined_apex, exit_idx)
+        elif gap >= 0 and gap < DOUBLE_APEX_MERGE_FRAMES and _should_merge(
+            smoothed, prev_exit, entry, prev_entry, exit_idx
+        ):
             combined_apex = _find_min_speed_index(points, prev_entry, exit_idx)
             merged[-1] = (prev_entry, combined_apex, exit_idx)
         else:
@@ -172,16 +298,47 @@ def _merge_chicanes(
     return merged
 
 
+def _should_merge(
+    smoothed: list[float],
+    gap_start: int,
+    gap_end: int,
+    prev_entry: int,
+    next_exit: int,
+) -> bool:
+    prev_sign = _dominant_sign(smoothed, prev_entry, gap_start)
+    next_sign = _dominant_sign(smoothed, gap_end, next_exit)
+    if prev_sign != next_sign:
+        return False
+
+    half_threshold = HEADING_RATE_THRESHOLD_DEG_S / 2.0
+    low_count = sum(
+        1 for i in range(gap_start, gap_end)
+        if abs(smoothed[i]) < half_threshold
+    )
+    return low_count < MIN_STRAIGHT_HEADING_FRAMES
+
+
+def _same_direction(
+    smoothed: list[float],
+    prev_entry: int,
+    prev_exit: int,
+    next_entry: int,
+    next_exit: int,
+) -> bool:
+    prev_sign = _dominant_sign(smoothed, prev_entry, prev_exit)
+    next_sign = _dominant_sign(smoothed, next_entry, next_exit)
+    return prev_sign == next_sign
+
+
+def _dominant_sign(rates: list[float], start: int, end: int) -> int:
+    total = sum(rates[start:end + 1])
+    return 1 if total >= 0 else -1
+
+
 def _find_min_speed_index(
     points: list[Point], start: int, end: int
 ) -> int:
-    min_speed = points[start].car_speed
-    min_idx = start
-    for i in range(start + 1, end + 1):
-        if points[i].car_speed < min_speed:
-            min_speed = points[i].car_speed
-            min_idx = i
-    return min_idx
+    return min(range(start, end + 1), key=lambda i: points[i].car_speed)
 
 
 def _calculate_distance(
