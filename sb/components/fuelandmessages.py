@@ -87,11 +87,6 @@ class FuelAndMessages(sb.component.Component):
             fuel_capacity = 100
             postfix = " kWh"
 
-        if len(curLap.points) > 0 and curPoint.current_fuel > curLap.points[-1].current_fuel:
-            self.data.refueled = 0
-            if self.data.lapProgress > 0.5 and curPoint.current_lap > 0:
-                self.data.refueled -= 1
-
         lapValue = self.data.refueled
         if self.cfg.lapDecimals and curPoint.current_lap > 0:
             lapValue += self.data.lapProgress

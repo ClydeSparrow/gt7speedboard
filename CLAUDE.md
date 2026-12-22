@@ -42,8 +42,25 @@ uv run pyinstaller gt7speedboard-windows.spec      # Windows
 1. `GT7TelemetryReceiver` (background thread) receives encrypted UDP packets on port 33740, sends heartbeat to port 33739
 2. Packets decrypted with salsa20 (`sb/crypt.py`), parsed into `Point` objects (344 bytes → ~90 fields; 296-byte packets from old files leave the extended fields `None`)
 3. Points queued to main thread via Qt signal
-4. `RuntimeData` (defined in `SpeedBoard for GT7.py`) stores current/previous laps, reference laps, closest point indices
-5. Components receive updates via lifecycle callbacks and update their PyQt6 widgets
+4. `MainWindow.updateDisplay()` passes each packet to `RaceSession.process()`, which holds all race logic
+5. The session updates `RuntimeData` and reports events to its `RaceListener` (`MainWindow`), which passes them on to the components
+6. Components read `RuntimeData` and update their PyQt6 widgets
+
+### Race Engine (`sb/race/`)
+
+Must not import PyQt6, directly or indirectly (`tests/test_qt_free.py` checks it). Interface code belongs in the listener.
+
+- **`session.py`** — `RaceSession`: `process()`, `state()`, `new_session()`, `set_reference_lap()`, `mark_pit_stop()`. Fills packet gaps, starts a new session when the car or a recognised track changes. Recognising a track for the first time keeps all laps
+- **`listener.py`** — `RaceListener` protocol: component callbacks plus events for the window
+- **`state.py`** — `RaceState`: snapshot for an interface (driving state, connection age, pit, position, fuel, target lap, time difference)
+- **`data.py`** — `RuntimeData`: laps, closest points and fuel values the components read
+- **`lap_tracker.py`** — lap storage, validity, best/median lap, lap progress; **`circuit_experience.py`** — its special lap rules
+- **`fuel.py`** — fuel per lap, laps since the last stop
+- **`pit.py`** — `PitDetector`: pit stop from entry to exit. The `pitStop` callback only fires at the exit
+- **`stints.py`** — `StintLog`: stints with tyre change and fuel added, fuel and tyre figures per lap
+- **`target.py`** — `TargetLap`: chooses between the best session lap and an external reference lap. Coaching uses it
+- **`track_follower.py`** — reports recognised tracks; `TrackSource` is what it needs from a detector
+- **`config.py`** — `RaceConfig`: constants with defaults, inherited by `Configuration`
 
 ### Core Modules
 
@@ -51,9 +68,10 @@ uv run pyinstaller gt7speedboard-windows.spec      # Windows
 - **`sb/laps.py`** — `Lap` class: sequences of Points, lap loading from files, closest point matching, brake detection, lap times
 - **`sb/gt7telemetryreceiver.py`** — UDP receiver thread, heartbeat, recording to .gt7 files
 - **`sb/configuration.py`** — `Configuration` class: all settings persisted via QSettings
-- **`sb/trackdetector.py`** — Identifies track by comparing racing line to pre-loaded .gt7track files in `tracks/`
+- **`sb/trackdetector.py`** — Identifies track by comparing racing line to pre-loaded .gt7track files in `tracks/`. Runs in a thread, or in the caller with `TrackDetector(synchronous=True)` for repeatable replays
 - **`sb/dash.py`** — `DashMaker`: builds dashboard screens from layout JSON, manages keyboard shortcuts and screen switching
-- **`sb/helpers.py`** — `Worker` (QRunnable for async), `msToTime()`, `logPrint()`, car ID lookup from CSV
+- **`sb/worker.py`** — `Worker` (QRunnable for async), also importable from `sb.helpers`
+- **`sb/helpers.py`** — `msToTime()`, `logPrint()`, car ID lookup from CSV
 
 ### Component System
 
@@ -62,7 +80,7 @@ All dashboard widgets live in `sb/components/` and follow this pattern:
 - Inherit from `Component` base class (`sb/component.py`)
 - Constructor receives `(cfg, data, callbacks)` — Configuration, RuntimeData, Callbacks
 - Return PyQt6 widget via `getWidget()` or `getTitledWidget()`
-- Receive telemetry through lifecycle callbacks: `addPoint()`, `completedLap()`, `newSession()`, `newTrack()`, `pitStop()`, `leftCircuit()`
+- Receive telemetry through lifecycle callbacks: `addPoint()`, `completedLap()`, `newSession()`, `newTrack()`, `maybeNewTrack()`, `pitStop()`, `leftCircuit()`
 - Optional keyboard actions via static `actions()` method
 - Registered in `componentLibrary` dict (referenced by layout JSON)
 

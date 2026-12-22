@@ -44,7 +44,7 @@ class CoachingMessages(sb.component.Component):
             self.data.coachingMessages = []
             return
 
-        reference_lap = self._get_reference_lap()
+        reference_lap = self.data.target.lap
         if reference_lap is None:
             self.data.coachingMessages = []
             self._update_status(0)
@@ -80,11 +80,6 @@ class CoachingMessages(sb.component.Component):
                 self.data.coachingMessages = []
             self._update_status(self.tip_count if self.enabled else 0)
             logPrint("Coaching toggled:", "ON" if self.enabled else "OFF")
-
-    def _get_reference_lap(self):
-        if self.data.bestLap >= 0:
-            return self.data.previousLaps[self.data.bestLap]
-        return None
 
     def _tip_text(self, msg):
         corner = f"T{msg.corner_id}"

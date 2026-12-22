@@ -4,7 +4,9 @@ from PyQt6.QtCore import *
 import os
 import json
 
-class Configuration:
+from sb.race.config import RaceConfig
+
+class Configuration(RaceConfig):
     def __init__(self):
         pass
 
@@ -77,16 +79,6 @@ class Configuration:
 
         self.brakeMinimumLevel = 0.1
 
-        self.circuitExperienceEndPointPurgeDistance = 15
-        self.circuitExperienceShortLapSecondsThreshold = 10
-        self.circuitExperienceNoThrottleTimeout = 10
-        self.circuitExperienceJumpDistance = 10
-
-        self.validLapEndpointDistance = 20
-
-        self.fuelStatisticsLaps = 5
-        self.fuelLastLapFactor = 0.667
-
         self.messageDisplayDistance = 100
         self.messageAdvanceTime = 5
         self.messageBlinkingPhase = 100000
@@ -101,10 +93,6 @@ class Configuration:
         self.speedDiffColorValue = 1
         self.speedDiffSpread = 10
 
-        self.closestPointValidDistance = 15
-        self.closestPointGetAwayDistance = 20
-        self.closestPointCancelSearchDistance = 500
-
         self.pollInterval = 20
 
         self.fontScale = 1
@@ -113,8 +101,6 @@ class Configuration:
         self.fontSizeSmallPreset = 48
         self.fontSizeNormalPreset = 64
         self.fontSizeLargePreset = 72
-
-        self.psFPS = 59.94
 
         if os.path.exists("gt7speedboardinternals.json"):
             with open("gt7speedboardinternals.json", "r") as f:

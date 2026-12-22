@@ -10,6 +10,9 @@ import threading
 import time
 from pathlib import Path
 
+# Four times a second, the car is never further than the track tolerance from a checked point
+ON_TRACK_CHECK_STEP = 15
+
 class TrackInfo:
     def __init__(self):
         self.lap = None
@@ -26,7 +29,9 @@ class TrackInfo:
         self.eliminateDistance = None
 
 class TrackDetector:
-    def __init__(self):
+    def __init__(self, synchronous: bool = False):
+        """Runs in its own thread, or synchronously in addPoint(), so that a replay always has the same result"""
+        self.synchronous = synchronous
         self.curLap = Lap()
         self.totalPoints = 0
         self.curLapQueue = Lap()
@@ -38,9 +43,12 @@ class TrackDetector:
         self.validAngle = 15
         self.maxGapLength = 10
         self.minPointsForDetection = 300
-        self.thread = threading.Thread(target=self.detectionLoop, args=())
         self.running = True
-        self.thread.start()
+        if synchronous:
+            self.loadTracks()
+        else:
+            self.thread = threading.Thread(target=self.detectionLoop, args=())
+            self.thread.start()
 
 
     def reset(self):
@@ -143,6 +151,8 @@ class TrackDetector:
     def addPoint(self, p):
         if p.car_speed > 0.0:
             self.curLapQueue.points.append(p)
+            if self.synchronous:
+                self.processNextPoint()
 
     def determineTrackProgress(self, p): # TODO: Lap change error
         try:
@@ -158,26 +168,50 @@ class TrackDetector:
             logPrint(len(self.tracks))
             return 0
 
-    def detectionLoop(self):
+    def loadTracks(self):
         testPath = Path("./tracks")
         if testPath.is_dir():
             self.loadRefsFromDirectory("./tracks")
         elif platform.system() == "Darwin":
             self.loadRefsFromDirectory(sys.argv[0][:sys.argv[0].rfind("/")] + "/../Resources/tracks")
+
+    def detectionLoop(self):
+        self.loadTracks()
         while self.running:
             if len(self.curLapQueue.points) > 0:
-                if self.cooldown > 0:
-                    if self.cooldown % 300 == 0:
-                        logPrint("Cooldown", self.cooldown)
-                    self.cooldown -= 1
-                    self.curLapQueue.points.pop(0)
-                else:
-                    self.curLap.points.append(self.curLapQueue.points.pop(0))
-                    if self.totalPoints + len(self.curLap.points) > self.minPointsForDetection:
-                        self.detect()
-                        self.curLap = Lap()
+                self.processNextPoint()
             else:
                 time.sleep(0.005)
+
+    def processNextPoint(self):
+        if self.cooldown > 0:
+            if self.cooldown % 300 == 0:
+                logPrint("Cooldown", self.cooldown)
+            self.cooldown -= 1
+            self.curLapQueue.points.pop(0)
+        else:
+            self.curLap.points.append(self.curLapQueue.points.pop(0))
+            if self.totalPoints + len(self.curLap.points) > self.minPointsForDetection:
+                self.detect()
+                self.curLap = Lap()
+
+    def isOnTrack(self, points: list[Point]) -> bool:
+        """Whether the identified track passes by all points"""
+        if not self.trackIdentified():
+            return False
+        track = self.tracks[0]
+        return all(self.isCloseTo(track, p) for p in points[::ON_TRACK_CHECK_STEP])
+
+    def isCloseTo(self, track: TrackInfo, p: Point) -> bool:
+        _, index, distance = track.lap.findClosestPointNoLimit(p)
+        return distance <= self.allowedDistance(track, index)
+
+    def allowedDistance(self, track: TrackInfo, index: int) -> float:
+        if track.pitDistance is not None and ((track.pitEntry > track.pitExit and (index < track.pitExit or index > track.pitEntry)) or (track.pitEntry < track.pitExit and index < track.pitExit and index > track.pitEntry)):
+            return track.pitDistance
+        if track.eliminateDistance is None:
+            return self.eliminateDistance
+        return track.eliminateDistance
 
     def detect(self):
         for curPoint in self.curLap.points:
@@ -186,14 +220,7 @@ class TrackDetector:
                 # TODO detect finish line position
                 lp, pi, d = t.lap.findClosestPointNoLimit(curPoint)
     
-                if t.eliminateDistance is None:
-                    eliminateDistance = self.eliminateDistance
-                else:
-                    eliminateDistance = t.eliminateDistance
-                if t.pitDistance is not None and ((t.pitEntry > t.pitExit and (pi < t.pitExit or pi > t.pitEntry)) or (t.pitEntry < t.pitExit and pi < t.pitExit and pi > t.pitEntry)):
-                    eliminateDistance = t.pitDistance
-                    
-                if d > eliminateDistance:
+                if d > self.allowedDistance(t, pi):
                     self.tracks.remove(t)
                     if self.checkPrefix():
                         logPrint("Track group:", self.tracks[0].name[:self.tracks[0].name.index(" - ")], "after", self.totalPoints)

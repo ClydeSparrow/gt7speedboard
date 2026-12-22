@@ -169,19 +169,16 @@ class CornerAnalysis(sb.component.Component):
         if not isFullLap or not lastLap.valid:
             return
 
-        best_lap = None
-        if self.data.bestLap >= 0:
-            best_lap = self.data.previousLaps[self.data.bestLap]
-
-        comparison = self.data.cornerComparer.compare(lastLap, best_lap)
+        target_lap = self.data.target.lap
+        comparison = self.data.cornerComparer.compare(lastLap, target_lap)
         if comparison.corner_count == 0:
             return
 
         self.comparison = comparison
         self.lap_number = len(self.data.previousLaps)
-        if best_lap is not None:
+        if target_lap is not None:
             # lastLap has no lap time, only the stored copy does
-            self.lap_delta_ms = self.data.previousLaps[-1].time - best_lap.time
+            self.lap_delta_ms = self.data.previousLaps[-1].time - target_lap.time
         self.updateDisplay()
 
         msg = biggest_loss_message(comparison.deltas)

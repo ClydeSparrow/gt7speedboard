@@ -46,10 +46,6 @@ class Map(sb.component.Component):
             self.mapView.setPoints(self.data.previousPoint, curPoint, color)
             self.mapView.update()
 
-        if curPoint.throttle == 0 and curPoint.brake == 0:
-            self.data.noThrottleCount+=1
-        elif self.data.noThrottleCount > 0:
-            self.data.noThrottleCount=0
         self.mapView.update()
 
     def addPoint(self, curPoint, curLap):
@@ -57,9 +53,6 @@ class Map(sb.component.Component):
 
     def defaultTitle(self):
         return "Map"
-
-    def newTrack(self, curPoint, track):
-        self.newSession()
 
     def newSession(self):
         self.mapView.clear()
