@@ -573,6 +573,27 @@ class ColorMainWidget(QMainWindow):
         qp.end()
         super().paintEvent(event)
 
+# Yellow, orange and green are brighter than this, red and magenta are not
+BRIGHT_LUMINANCE = 0.35
+
+def readableTextColor(background: QColor) -> QColor:
+    """Black on bright backgrounds, otherwise white"""
+    linear = [((v + 0.055) / 1.055) ** 2.4 if v > 0.04045 else v / 12.92
+              for v in (background.redF(), background.greenF(), background.blueF())]
+    luminance = 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
+    isBright = background.alpha() > 0 and luminance > BRIGHT_LUMINANCE
+    return QColor("#000") if isBright else QColor("#fff")
+
+def fittingPointSize(font: QFont, lines: list[str], size: QSize, maxPointSize: int) -> int:
+    """Largest point size up to maxPointSize at which all lines fit into size"""
+    probe = QFont(font)
+    probe.setPointSize(maxPointSize)
+    metrics = QFontMetrics(probe)
+    width = max(metrics.horizontalAdvance(line) for line in lines)
+    height = metrics.lineSpacing() * len(lines)
+    scale = min(1, size.width() / max(width, 1), size.height() / max(height, 1))
+    return max(1, int(maxPointSize * scale))
+
 class ColorLabel(QLabel):
     clicked = pyqtSignal(str)
 
@@ -597,6 +618,9 @@ class ColorLabel(QLabel):
     def setColor(self, c):
         if c != self.color:
             self.color = c
+            pal = self.palette()
+            pal.setColor(self.foregroundRole(), readableTextColor(c))
+            self.setPalette(pal)
             self.update()
 
     def mousePressEvent(self, event):
@@ -979,6 +1003,10 @@ class LineDeviation(QWidget):
 
 
 
+TIME_DEVIATION_POINT_SIZE = 56
+TIME_DEVIATION_FILL = 0.9
+WIDEST_TIME_DEVIATION = "+00.000" # fixed, so that the size does not jump with the value
+
 class TimeDeviation(QWidget):
 
     def __init__(self):
@@ -1019,7 +1047,7 @@ class TimeDeviation(QWidget):
         pen.setWidth(1)
         qp.setPen(pen)
         textFont = QFont()
-        textFont.setPointSize(28)
+        textFont.setPointSize(fittingPointSize(textFont, [WIDEST_TIME_DEVIATION], self.size() * TIME_DEVIATION_FILL, TIME_DEVIATION_POINT_SIZE))
         textFont.setBold(True)
         qp.setFont(textFont)
         qp.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, deltaText)

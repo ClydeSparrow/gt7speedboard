@@ -8,6 +8,9 @@ from sb.laps import PositionPoint
 from sb.analysis.coaching_generator import generate_coaching_messages
 
 
+TIP_LINE_BREAK = "<br>"
+
+
 class CoachingMessages(sb.component.Component):
     @staticmethod
     def description():
@@ -60,7 +63,7 @@ class CoachingMessages(sb.component.Component):
         )
 
         self.data.coachingMessages = [
-            [self._to_position_point(msg.position), msg.text]
+            [self._to_position_point(msg.position), self._tip_text(msg)]
             for msg in coaching
         ]
         self._update_status(len(self.data.coachingMessages))
@@ -82,6 +85,11 @@ class CoachingMessages(sb.component.Component):
         if self.data.bestLap >= 0:
             return self.data.previousLaps[self.data.bestLap]
         return None
+
+    def _tip_text(self, msg):
+        corner = f"T{msg.corner_id}"
+        advice = msg.text.removesuffix(corner).strip()
+        return f"{corner} {advice}{TIP_LINE_BREAK}+{msg.time_delta_ms / 1000:.2f}s"
 
     def _to_position_point(self, pos_tuple):
         pp = PositionPoint()

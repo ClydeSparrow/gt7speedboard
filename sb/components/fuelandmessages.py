@@ -11,6 +11,8 @@ from sb.helpers import Worker
 from sb.helpers import msToTime
 import os
 
+MESSAGE_FILL = 0.9 # of the box
+
 class FuelAndMessages(sb.component.Component):
     def description():
         return "Fuel level, fuel estimation and location-based messages"
@@ -54,6 +56,7 @@ class FuelAndMessages(sb.component.Component):
         font.setPointSize(self.fontSizeNormal())
         font.setBold(True)
         self.laps.setFont(font)
+        self.lapsFont = font
         pal = self.laps.palette()
         pal.setColor(self.laps.backgroundRole(), self.cfg.backgroundColor)
         pal.setColor(self.laps.foregroundRole(), self.cfg.foregroundColor)
@@ -128,11 +131,12 @@ class FuelAndMessages(sb.component.Component):
                         pal.setColor(self.laps.backgroundRole(), self.cfg.foregroundColor)
                         pal.setColor(self.laps.foregroundRole(), self.cfg.warningColor1)
                     self.laps.setPalette(pal)
-                    self.laps.setText(m[1])
+                    self.showLargeMessage(m[1])
                     messageShown = True
 
 
         if not messageShown:
+            self.laps.setFont(self.lapsFont)
             if self.data.fuelFactor > 0:
                 lapsFuel = curPoint.current_fuel / fuel_capacity / self.data.fuelFactor
                 timeFuel = msToTime(round((curPoint.current_fuel / fuel_capacity) / self.data.fuelTimeFactor, -3))
@@ -186,6 +190,14 @@ class FuelAndMessages(sb.component.Component):
                 pal.setColor(self.laps.backgroundRole(), self.cfg.backgroundColor)
                 pal.setColor(self.laps.foregroundRole(), self.cfg.foregroundColor)
                 self.laps.setPalette(pal)
+
+    def showLargeMessage(self, text):
+        if self.laps.text() == text:
+            return
+        font = QFont(self.lapsFont)
+        font.setPointSize(fittingPointSize(font, text.split("<br>"), self.laps.size() * MESSAGE_FILL, 2 * self.fontSizeNormal()))
+        self.laps.setFont(font)
+        self.laps.setText(text)
 
     def addPoint(self, curPoint, curLap):
         if self.cfg.messagesEnabled and self.newMessage is not None:
