@@ -6,7 +6,7 @@ import pytest
 from sb.analysis.lap_comparator import CornerDelta, LapComparison
 from sb.laps import Lap
 from sb.race.state import DrivingState, RaceState
-from sb.ui.drive_view import MIN_PANEL_FRAMES, DriveModel, Edges, PanelSwitch
+from sb.ui.drive_view import MIN_PANEL_FRAMES, DriveModel, Edges, PanelSwitch, TipText
 from sb.ui.fuel import Fuel, balance_text, pit_advice, short_warning
 from sb.ui.guide import TargetGuide
 from sb.ui.tips import Tip, make_tips
@@ -208,3 +208,12 @@ def test_should_suggest_a_small_step_for_braking_later(brake_delta: float, expec
     tips = make_tips(LapComparison(4, [corner], [delta]), points)
 
     assert [(tip.corner, tip.advice) for tip in tips] == [("T4", expected_output)]
+
+
+@pytest.mark.parametrize(("advice", "expected_output"), [
+    pytest.param("CARRY SPEED", TipText("T6", ("CARRY", "SPEED")), id="two words"),
+    pytest.param("PUSH", TipText("T6", ("PUSH",)), id="one word"),
+    pytest.param("BRAKE LATER +6 m", TipText("T6 BRAKE", ("LATER", "+6 m")), id="not to be mistaken for the braking point"),
+])
+def test_should_break_a_tip_into_short_lines(advice: str, expected_output: TipText) -> None:
+    assert TipText.of(SimpleNamespace(corner="T6", advice=advice)) == expected_output

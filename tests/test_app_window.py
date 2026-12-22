@@ -41,7 +41,9 @@ def window(application: QApplication, source: SimpleNamespace, tmp_path: Path):
 
 def press(window: MainWindow, *keys: Key) -> None:
     for key in keys:
-        event = QKeyEvent(QEvent.Type.KeyPress, key, Qt.KeyboardModifier.NoModifier)
+        is_arrow = key in (Key.Key_Left, Key.Key_Right)
+        modifier = Qt.KeyboardModifier.KeypadModifier if is_arrow else Qt.KeyboardModifier.NoModifier  # as on a Mac
+        event = QKeyEvent(QEvent.Type.KeyPress, key, modifier)
         QApplication.sendEvent(window._screens.currentWidget(), event)
 
 
@@ -56,11 +58,33 @@ def current_screen(window: MainWindow) -> str:
     pytest.param([Key.Key_Space] * 3, "drive", id="back from review"),
     pytest.param([Key.Key_Space, Key.Key_H], "home", id="home key"),
     pytest.param([Key.Key_Space, Key.Key_Space, Key.Key_Escape], "home", id="escape"),
+    pytest.param([Key.Key_3], "review", id="number"),
+    pytest.param([Key.Key_Right, Key.Key_Right, Key.Key_Right], "review", id="right stops at the last"),
+    pytest.param([Key.Key_3, Key.Key_Left], "drive", id="left"),
 ])
 def test_should_switch_screens_with_keys(window: MainWindow, keys: list[Key], expected_output: str) -> None:
     press(window, *keys)
 
     assert current_screen(window) == expected_output
+
+
+def test_should_switch_screens_with_a_click(window: MainWindow) -> None:
+    window.navigation.buttons[2].click()
+
+    assert current_screen(window) == "review"
+    assert [button.isChecked() for button in window.navigation.buttons] == [False, False, True]
+
+
+def test_should_hide_the_navigation_only_while_driving(window: MainWindow) -> None:
+    driver = Driver(window.pitwall)
+    window.show_drive()
+    is_shown = []
+    for fields in ({}, {"is_paused": True}, {}):
+        driver.drive(1, range(MIN_AWAY_PACKETS), **fields)
+        window.refresh()
+        is_shown.append(not window.navigation.isHidden())
+
+    assert is_shown == [False, True, False]
 
 
 def test_should_open_drive_once_per_drive(window: MainWindow) -> None:
@@ -132,3 +156,12 @@ def test_should_replay_at_the_chosen_speed() -> None:
     replay = ReplaySource(FIXTURES / "pit_stop.gt7laps", speed=2, clock=lambda: next(times))
 
     assert [len(list(replay.take())) for _ in range(4)] == [0, 5, 6, 12]
+
+
+def test_should_show_the_keys_of_each_screen(window: MainWindow) -> None:
+    shown = {}
+    for name, key in (("home", Key.Key_1), ("drive", Key.Key_2), ("review", Key.Key_3)):
+        press(window, key)
+        shown[name] = not window.key_line.isHidden() and window.key_line.text().split("  ")[0]
+
+    assert shown == {"home": "Space Drive", "drive": "Space Review", "review": False}

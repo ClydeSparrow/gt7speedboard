@@ -6,11 +6,13 @@ from PyQt6.QtCore import QRectF, Qt
 from PyQt6.QtGui import QFont, QPaintEvent
 from PyQt6.QtWidgets import QWidget
 
-from sb.ui.drive_view import NO_SIGNAL, DriveView, Edges, FuelPanel, PitView, Trend
+from sb.ui.drive_view import NO_SIGNAL, DriveView, Edges, FuelPanel, PitView, TipText, Trend
 from sb.ui.fuel import Need
 from sb.ui.theme import COUNTDOWN, DESIGN_HEIGHT, DESIGN_WIDTH, Colour, ScreenPainter, tyre_colour
 
 EDGE_WIDTH, FRAME_HEIGHT = 96, 40
+INSTRUCTION = QRectF(116, 150, DESIGN_WIDTH - 232, 745)  # nearly the whole screen, to be read at a glance
+CORNER_HEIGHT = 185
 EDGE_IDLE = "#14181e"
 WHEEL_BACKGROUND = "#0f1216"
 MARGIN = 140  # of the content between the edges
@@ -57,7 +59,8 @@ class DriveScreen(QWidget):
                 _paint_voice(painter, QRectF(40, 840, DESIGN_WIDTH - 80, 76), self._said)
             elif self._view is not None:
                 _paint_drive(painter, self._view)
-                _paint_voice(painter, QRectF(MARGIN, 800, CONTENT_WIDTH, 76), self._said)
+                if self._said or self._view.is_panel_shown:
+                    _paint_voice(painter, QRectF(MARGIN, 800, CONTENT_WIDTH, 76), self._said)
 
 
 def _paint_drive(painter: ScreenPainter, view: DriveView) -> None:
@@ -70,12 +73,33 @@ def _paint_drive(painter: ScreenPainter, view: DriveView) -> None:
         _paint_fuel(painter, QRectF(MARGIN + width + 28, 410, width, 356), view.fuel)
         return
 
-    _paint_difference(painter, view, QRectF(MARGIN, 190, CONTENT_WIDTH, 340), 350)
-    line = QRectF(MARGIN, 604, CONTENT_WIDTH, 110)
+    difference = view.difference
+    painter.text(QRectF(DESIGN_WIDTH / 2 - 200, 52, 400, 80), difference.text, 92, TREND_COLOURS[difference.trend], CENTRE)
+    _paint_instruction(painter, view)
+
+
+def _paint_instruction(painter: ScreenPainter, view: DriveView) -> None:
+    second = view.edges.second
     if view.edges.is_braking:
-        painter.text(line, "BRAKE", 100, Colour.BRAKE, CENTRE)
-    else:
-        painter.text(line, view.tip, 92, align=CENTRE)
+        painter.text(INSTRUCTION, "BRAKE", 400, Colour.BRAKE, CENTRE)
+    elif view.tip is not None:
+        _paint_tip(painter, view.tip, second)
+    elif second is not None:
+        painter.text(INSTRUCTION, str(second), 640, COUNTDOWN[second], CENTRE)
+
+
+def _paint_tip(painter: ScreenPainter, tip: TipText, second: int | None) -> None:
+    corner = QRectF(INSTRUCTION.left(), INSTRUCTION.top(), INSTRUCTION.width(), CORNER_HEIGHT)
+    if second is not None:
+        half = corner.width() / 2
+        painter.text(corner.adjusted(half, 0, 0, 0), str(second), 190, COUNTDOWN[second], CENTRE)
+        corner.setWidth(half)
+    painter.text(corner, tip.corner, 170, Colour.TYRE_COLD, CENTRE)
+
+    height = (INSTRUCTION.height() - CORNER_HEIGHT) / len(tip.lines)
+    for index, line in enumerate(tip.lines):
+        top = INSTRUCTION.top() + CORNER_HEIGHT + index * height
+        painter.text(QRectF(INSTRUCTION.left(), top, INSTRUCTION.width(), height), line, 280, align=CENTRE)
 
 
 def _paint_edges(painter: ScreenPainter, edges: Edges) -> None:

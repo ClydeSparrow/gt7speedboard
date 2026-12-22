@@ -29,6 +29,7 @@ MAX_HELD_FRAMES = 15
 MAX_INITIAL_LEAD_MS = 5000
 
 NO_SIGNAL = "NO SIGNAL"
+BRAKE_ACTION = "BRAKE"  # first word of the tip to brake later
 NOTICES = {
     DrivingState.NO_DATA: NO_SIGNAL,
     DrivingState.PAUSED: "PAUSED",
@@ -72,6 +73,21 @@ class FuelPanel:
 
 
 @dataclass(frozen=True)
+class TipText:
+    corner: str
+    lines: tuple[str, ...]  # short, so that they can be large
+
+    @classmethod
+    def of(cls, tip: Tip) -> TipText:
+        """"BRAKE" is never one of the large lines, because it would look like the braking point"""
+        action, _, detail = tip.advice.partition(" ")
+        if action == BRAKE_ACTION:
+            word, _, distance = detail.partition(" ")
+            return cls(f"{tip.corner} {action}", (word, distance) if distance else (word,))
+        return cls(tip.corner, (action, detail) if detail else (action,))
+
+
+@dataclass(frozen=True)
 class DriveView:
     standing: str
     field: str
@@ -82,7 +98,7 @@ class DriveView:
     is_panel_shown: bool
     tyres: tuple[int, ...]
     fuel: FuelPanel | None
-    tip: str
+    tip: TipText | None
     edges: Edges
 
 
@@ -196,7 +212,7 @@ class DriveModel:
             is_panel_shown=self._switch.is_panel_shown or not has_cue,
             tyres=self._tyres,
             fuel=_fuel_panel(fuel) if fuel else None,
-            tip=f"{self._cue.tip.corner}  {self._cue.tip.advice}" if self._cue.tip else "",
+            tip=TipText.of(self._cue.tip) if self._cue.tip else None,
             edges=_edges(self._cue) if has_cue else Edges(),
         )
 

@@ -24,7 +24,7 @@ class Colour(StrEnum):
     TYRE_WARM = "#ffe14a"
 
 
-COUNTDOWN = {3: "#2b4bff", 2: "#22e6ff", 1: "#ffffff"}  # seconds before the braking point
+COUNTDOWN = {3: "#5b7bff", 2: "#22e6ff", 1: "#ffffff"}  # seconds before the braking point
 
 # Screens are painted in these units and scaled to the window
 DESIGN_WIDTH, DESIGN_HEIGHT = 1512, 945

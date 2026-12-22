@@ -50,11 +50,11 @@ MAP_DRAWING_SIZE = (460, 330)
 LABEL_WIDTH, LABEL_HEIGHT = 48, 34
 LABEL_OFFSETS = ((0, 0), (0, -40), (0, 40), (54, 0), (-54, 0), (54, -40), (-54, 40), (0, -80), (0, 80))
 
-CORNERS_HINT = "↑ ↓ lap      C compare with      X reject lap      F fuel and tyres      Space back to Drive"
+CORNERS_HINT = "↑ ↓ lap      C compare with      X reject lap      F fuel and tyres      Space Drive      R record"
 CHOOSING_HINT = "↑ ↓ choose      Enter compare      C automatic      Esc cancel"
 FUEL_HINT = ("dashed line: pit stop      fuel added and stopped: at the end of the stint"
-             "      F back to corners      Space back to Drive")
-NO_LAPS_HINT = "Space back to Drive"
+             "      F back to corners      Space Drive      R record")
+NO_LAPS_HINT = "Space Drive      R record"
 
 
 class LapList:

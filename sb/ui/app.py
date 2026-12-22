@@ -10,7 +10,7 @@ from pathlib import Path
 
 from PyQt6.QtCore import Qt, QTimer
 from PyQt6.QtGui import QCloseEvent, QKeyEvent, QKeySequence, QResizeEvent
-from PyQt6.QtWidgets import QLabel, QMainWindow, QStackedWidget, QWidget
+from PyQt6.QtWidgets import QLabel, QMainWindow, QStackedWidget, QVBoxLayout, QWidget
 
 from sb.helpers import idToCar
 from sb.lap_library import LapLibrary, LapLibraryError, default_directory
@@ -21,6 +21,7 @@ from sb.ui.background import Background
 from sb.ui.drive import DriveScreen
 from sb.ui.drive_view import SIGNAL_TIMEOUT_S
 from sb.ui.home import HomeScreen
+from sb.ui.navigation import KeyLine, NavigationBar, full_screen_key
 from sb.ui.pitwall import LibraryOverview, Pitwall, PitwallOptions
 from sb.ui.report import HomeView, LapEntry
 from sb.ui.review import ReviewScreen
@@ -82,7 +83,18 @@ class MainWindow(QMainWindow):
         self._screens = QStackedWidget()
         for screen in (self.home, self.drive, self.review):
             self._screens.addWidget(screen)
-        self.setCentralWidget(self._screens)
+        self.navigation = NavigationBar(("Home", "Drive", "Review"))
+        self.navigation.selected.connect(self._show_page)
+        content = QWidget()
+        content.setStyleSheet(f"background: {Colour.BACKGROUND};")
+        layout = QVBoxLayout(content)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+        layout.addWidget(self.navigation)
+        layout.addWidget(self._screens, 1)
+        self.key_line = KeyLine()
+        layout.addWidget(self.key_line)
+        self.setCentralWidget(content)
 
         self._recording_label = QLabel("●  RECORDING", self)
         self._recording_label.setStyleSheet(RECORDING_STYLE)
@@ -92,6 +104,11 @@ class MainWindow(QMainWindow):
     def _build_keys(self) -> dict[Qt.Key, Callable[[], None]]:
         """M is reserved for muting the engineer. Up, Down, C, X and F belong to the Review screen."""
         return {
+            Qt.Key.Key_1: self.show_home,
+            Qt.Key.Key_2: self.show_drive,
+            Qt.Key.Key_3: self.show_review,
+            Qt.Key.Key_Left: lambda: self._show_page(self._screens.currentIndex() - 1),
+            Qt.Key.Key_Right: lambda: self._show_page(self._screens.currentIndex() + 1),
             Qt.Key.Key_Space: self._toggle_review,
             Qt.Key.Key_H: self.show_home,
             Qt.Key.Key_Escape: self.show_home,
@@ -117,6 +134,7 @@ class MainWindow(QMainWindow):
     def refresh(self) -> None:
         state = self.pitwall.state()
         self._open_drive_on_track(state.driving)
+        self._show_navigation(state)
 
         screen = self._screens.currentWidget()
         if screen is self.drive:
@@ -153,8 +171,30 @@ class MainWindow(QMainWindow):
         self._refresh_review()
         self._switch_to(self.review)
 
+    def _show_page(self, index: int) -> None:
+        pages = (self.show_home, self.show_drive, self.show_review)
+        if 0 <= index < len(pages):
+            pages[index]()
+
+    def _keys_of(self, screen: QWidget) -> tuple[str, ...]:
+        """Review shows its own, because they change with what is on it"""
+        if screen is self.review:
+            return ()
+        full_screen = f"{full_screen_key()} full screen"
+        if screen is self.home:
+            return "Space Drive", "Comma settings", "R record", full_screen
+        return "Space Review", "H Home", "R record", full_screen
+
+    def _show_navigation(self, state: RaceState) -> None:
+        """Out of the way while driving, back as soon as the game is paused"""
+        is_driving = state.driving is DrivingState.ON_TRACK and self._screens.currentWidget() is self.drive
+        self.navigation.setVisible(not is_driving)
+
     def _switch_to(self, screen: QWidget) -> None:
         self._screens.setCurrentWidget(screen)
+        self.navigation.show_selected(self._screens.currentIndex())
+        self.key_line.show_keys(*self._keys_of(screen))
+        self._show_navigation(self.pitwall.state())
         screen.setFocus()
 
     def _toggle_review(self) -> None:
@@ -210,10 +250,15 @@ class MainWindow(QMainWindow):
     def keyPressEvent(self, event: QKeyEvent) -> None:
         if event.matches(QKeySequence.StandardKey.FullScreen):
             self.setWindowState(self.windowState() ^ Qt.WindowState.WindowFullScreen)
-        elif event.key() in self._keys and not event.modifiers() and not event.isAutoRepeat():
+        elif event.key() in self._keys and not self._has_modifier(event) and not event.isAutoRepeat():
             self._keys[event.key()]()
         else:
             super().keyPressEvent(event)
+
+    @staticmethod
+    def _has_modifier(event: QKeyEvent) -> bool:
+        """Arrow keys always come with the keypad modifier on a Mac"""
+        return bool(event.modifiers() & ~Qt.KeyboardModifier.KeypadModifier)
 
     def open_settings(self) -> None:
         dialog = SettingsDialog(self._settings, self)
