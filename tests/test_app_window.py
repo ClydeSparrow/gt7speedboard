@@ -167,6 +167,23 @@ def test_should_show_the_keys_of_each_screen(window: MainWindow) -> None:
     assert shown == {"home": "Space Drive", "drive": "Space Review", "review": False}
 
 
+def test_should_remember_that_the_engineer_is_turned_off(
+    application: QApplication, source: SimpleNamespace, tmp_path: Path,
+) -> None:
+    detector = FakeDetector()
+    detector.stopDetection = lambda: None
+    voice = SimpleNamespace(is_speaking=False, speak=lambda text: None, stop=lambda: None)
+    window = MainWindow(open_settings(tmp_path), Folders.below(tmp_path), source, detector, voice)
+
+    press(window, Key.Key_2, Key.Key_M)
+    window._settings._store.sync()
+
+    assert "M engineer off" in window.key_line.text()
+    assert not window.pitwall.engineer.is_on
+    assert not open_settings(tmp_path).has_engineer
+    window.close()
+
+
 def test_should_remember_that_instructions_are_turned_off(window: MainWindow, tmp_path: Path) -> None:
     press(window, Key.Key_2, Key.Key_I)
     window._settings._store.sync()

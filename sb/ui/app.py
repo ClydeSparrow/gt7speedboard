@@ -20,6 +20,7 @@ from sb.trackdetector import TrackDetector
 from sb.ui.background import Background
 from sb.ui.drive import DriveScreen
 from sb.ui.drive_view import SIGNAL_TIMEOUT_S
+from sb.ui.engineer import Voice
 from sb.ui.home import HomeScreen
 from sb.ui.lap_keeper import SessionLap
 from sb.ui.navigation import KeyLine, NavigationBar, full_screen_key
@@ -53,7 +54,7 @@ class Folders:
 class MainWindow(QMainWindow):
     def __init__(
         self, settings: AppSettings, folders: Folders, replay: PacketSource | None = None,
-        detector: TrackSource | None = None,
+        detector: TrackSource | None = None, voice: Voice | None = None,
     ) -> None:
         super().__init__()
         self._settings = settings
@@ -63,11 +64,12 @@ class MainWindow(QMainWindow):
         self._detector = detector or TrackDetector()
         is_saving = settings.saves_laps and (replay is None or replay.is_live)
         self.pitwall = Pitwall(self._library, self._background, self._detector,
-                               PitwallOptions(is_saving, settings.has_instructions))
+                               PitwallOptions(is_saving, settings.has_instructions, settings.has_engineer), voice)
         self._source = replay or self._connect()
         self._overview = LibraryOverview()
         self._home_view: HomeView | None = None
         self._can_open_drive = True
+        self._was_on_track = False
         self._lap_count = 0
         self._shows_saved = False  # in Review, instead of the current session
 
@@ -106,7 +108,7 @@ class MainWindow(QMainWindow):
         self._recording_label.hide()
 
     def _build_keys(self) -> dict[Qt.Key, Callable[[], None]]:
-        """M is reserved for muting the engineer. Up, Down and Enter belong to Home and
+        """Up, Down and Enter belong to Home and
         Review, C, X, F and P to Review."""
         return {
             Qt.Key.Key_1: self.show_home,
@@ -119,6 +121,7 @@ class MainWindow(QMainWindow):
             Qt.Key.Key_Escape: self.show_home,
             Qt.Key.Key_R: self._toggle_recording,
             Qt.Key.Key_I: self._toggle_instructions,
+            Qt.Key.Key_M: self._toggle_engineer,
             Qt.Key.Key_S: self._toggle_saved,
             Qt.Key.Key_U: self._unload_session,
             Qt.Key.Key_Comma: self.open_settings,
@@ -143,11 +146,16 @@ class MainWindow(QMainWindow):
         state = self.pitwall.state()
         self._open_drive_on_track(state.driving)
         self._show_navigation(state)
+        engineer = self.pitwall.engineer
+        if state.driving is not DrivingState.ON_TRACK and self._was_on_track:
+            engineer.be_quiet()
+        self._was_on_track = state.driving is DrivingState.ON_TRACK
 
         screen = self._screens.currentWidget()
         self._notice_new_lap()
         if screen is self.drive:
             self.drive.show_view(self.pitwall.drive.view(state))
+            self.drive.show_engineer(engineer.said, engineer.is_on)
         elif screen is self.home:
             self._refresh_home(state)
 
@@ -202,7 +210,8 @@ class MainWindow(QMainWindow):
             unload = ("U unload",) if self.pitwall.saved.session else ()
             return "Space Drive", *sessions, *unload, "Comma settings", "R record", full_screen
         instructions = f"I instructions {'on' if self._settings.has_instructions else 'off'}"
-        return "Space Review", "H Home", instructions, "R record", full_screen
+        voice = (f"M engineer {'on' if self.pitwall.engineer.is_on else 'off'}",) if self.pitwall.engineer.is_available else ()
+        return "Space Review", "H Home", instructions, *voice, "R record", full_screen
 
     def _show_navigation(self, state: RaceState) -> None:
         """Out of the way while driving, back as soon as the game is paused"""
@@ -328,6 +337,8 @@ class MainWindow(QMainWindow):
 
     def _apply_settings(self) -> None:
         self._apply_instructions()
+        if self.pitwall.engineer.is_on != self._settings.has_engineer:
+            self._apply_engineer()
         if self._source is not None and not self._source.is_live:
             return
         self.pitwall.keeper.is_saving = self._settings.saves_laps
@@ -341,6 +352,14 @@ class MainWindow(QMainWindow):
 
     def _apply_instructions(self) -> None:
         self.pitwall.drive.set_instructions(self._settings.has_instructions)
+        self._refresh_keys()
+
+    def _toggle_engineer(self) -> None:
+        self._settings.has_engineer = not self._settings.has_engineer
+        self._apply_engineer()
+
+    def _apply_engineer(self) -> None:
+        self.pitwall.engineer.switch(self._settings.has_engineer)
         self._refresh_keys()
 
     def _refresh_keys(self) -> None:
@@ -375,6 +394,7 @@ class MainWindow(QMainWindow):
         self.hide()
         self._packet_timer.stop()
         self._repaint_timer.stop()
+        self.pitwall.engineer.be_quiet()
         self._stop_source()
         self._detector.stopDetection()
         self._background.close()

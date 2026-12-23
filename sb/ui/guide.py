@@ -42,6 +42,16 @@ class Cue:
 
 
 @dataclass(frozen=True)
+class RoadAhead:
+    """What the engineer needs to find a good moment. Unknown means that nothing is in the way."""
+
+    is_braking: bool = False
+    calm_seconds: float = math.inf
+    tip: Tip | None = None  # for the next corner that has one
+    seconds_to_corner: float = math.inf  # until braking for it
+
+
+@dataclass(frozen=True)
 class Stretch:
     """Points of a lap, without the last one"""
 
@@ -55,7 +65,7 @@ class Stretch:
 class TargetGuide:
     """Works everything out once per target lap, so that a look at one point costs next to nothing"""
 
-    def __init__(self, lap: Lap, tips: Sequence[Tip] = (), has_instructions: bool = True) -> None:
+    def __init__(self, lap: Lap, tips: Sequence[Tip] = ()) -> None:
         self.lap = lap
         self.tips = tips
         braking = _stretches([p.brake > BRAKE_PRESSED for p in lap.points], BRAKE_RELEASE_FRAMES)
@@ -63,8 +73,8 @@ class TargetGuide:
             ((_tip_stretch(lap, tip, braking), tip) for tip in tips), key=lambda shown: shown[0].end)
 
         size = len(lap.points)
-        self._frames_to_brake = _frames_to_next(braking, size) if has_instructions else [math.inf] * size
-        self._is_throttle_point = _throttle_points(lap.points) if has_instructions else [False] * size
+        self._frames_to_brake = _frames_to_next(braking, size)
+        self._is_throttle_point = _throttle_points(lap.points)
         self._calm_frames = self._count_calm_frames()
 
     def cue_at(self, index: int) -> Cue:
@@ -80,6 +90,15 @@ class TargetGuide:
     def calm_frames_from(self, index: int) -> float:
         """How long nothing needs attention. 0 when something does already."""
         return self._calm_frames[index]
+
+    def road_from(self, index: int) -> RoadAhead:
+        stretch, tip = next((shown for shown in self._shown_tips if shown[0].end > index), (None, None))
+        return RoadAhead(
+            is_braking=self._frames_to_brake[index] == 0,
+            calm_seconds=self._calm_frames[index] / RaceConfig.psFPS,
+            tip=tip,
+            seconds_to_corner=(stretch.end - index) / RaceConfig.psFPS if stretch else math.inf,
+        )
 
     def _tip_at(self, index: int) -> Tip | None:
         return next((tip for stretch, tip in self._shown_tips if index in stretch), None)

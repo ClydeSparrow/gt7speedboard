@@ -9,6 +9,7 @@ The dashboard for racing. Start it with `uv run python speedboard.py`, and enter
 
 - **Home:** connection, best laps by track and car, recent sessions. Open an earlier session to look at it in Review and to use its laps for the tips
 - **Drive:** time difference to your best lap, tyre temperatures, fuel, position. Tips, a countdown and the braking point take over the screen before a corner, and `I` turns them off. During a pit stop it shows how much fuel you need and whether the tyres are new
+- **Engineer:** says corner tips, lap times, fuel and pit calls through the sound output of the Mac. `M` turns the voice off and on
 - **Review:** where a lap gained or lost time, compared with any other lap of the session, and fuel and tyres per stint
 
 Every valid lap is saved, and your best one for the track and car is the target next time. The keys are listed at the bottom of each screen.

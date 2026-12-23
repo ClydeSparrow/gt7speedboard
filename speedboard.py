@@ -14,6 +14,7 @@ from sb.helpers import loadCarIds
 from sb.ui.app import Folders, MainWindow
 from sb.ui.settings import APPLICATION, ORGANISATION, open_settings
 from sb.ui.sources import ReplaySource
+from sb.ui.voice import SystemVoice
 
 
 def parse_arguments() -> argparse.Namespace:
@@ -42,7 +43,7 @@ def main() -> int:
     loadCarIds()
 
     replay = ReplaySource(arguments.replay, arguments.speed) if arguments.replay else None
-    window = MainWindow(open_settings(arguments.data), Folders.below(arguments.data), replay)
+    window = MainWindow(open_settings(arguments.data), Folders.below(arguments.data), replay, voice=SystemVoice.find())
     window.show()
     with keep.presenting():
         return app.exec()

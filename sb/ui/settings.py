@@ -13,7 +13,7 @@ OLD_APPLICATION = "GT7 SpeedBoard"
 APPLICATION = "GT7 SpeedBoard Drive"
 SETTINGS_FILE = "settings.ini"
 
-IP, SAVES_LAPS, HAS_INSTRUCTIONS = "ip", "savesLaps", "hasInstructions"
+IP, SAVES_LAPS, HAS_INSTRUCTIONS, HAS_ENGINEER = "ip", "savesLaps", "hasInstructions", "hasEngineer"
 INVALID_IP = "This is not an address like 192.168.1.20. The PS5 shows it under Settings, Network, Connection Status."
 
 
@@ -47,6 +47,14 @@ class AppSettings:
     def has_instructions(self, is_on: bool) -> None:
         self._store.setValue(HAS_INSTRUCTIONS, is_on)
 
+    @property
+    def has_engineer(self) -> bool:
+        return self._store.value(HAS_ENGINEER, True, type=bool)
+
+    @has_engineer.setter
+    def has_engineer(self, is_on: bool) -> None:
+        self._store.setValue(HAS_ENGINEER, is_on)
+
 
 def open_settings(directory: Path | None = None) -> AppSettings:
     """With a directory everything stays inside it, and the old app is not asked for anything"""
@@ -66,6 +74,8 @@ class SettingsDialog(QDialog):
         self.saves_laps.setChecked(settings.saves_laps)
         self.has_instructions = QCheckBox("Show driving instructions: tips, countdown and braking points")
         self.has_instructions.setChecked(settings.has_instructions)
+        self.has_engineer = QCheckBox("Engineer speaks: corner tips, fuel, pit stops and lap times")
+        self.has_engineer.setChecked(settings.has_engineer)
         self.problem = QLabel()
         self.problem.setWordWrap(True)
         self.problem.hide()
@@ -75,7 +85,7 @@ class SettingsDialog(QDialog):
         buttons.rejected.connect(self.reject)
         layout = QFormLayout(self)
         layout.addRow("PlayStation address", self.ip)
-        for widget in (self.problem, self.saves_laps, self.has_instructions, buttons):
+        for widget in (self.problem, self.saves_laps, self.has_instructions, self.has_engineer, buttons):
             layout.addRow(widget)
 
     def accept(self) -> None:
@@ -87,6 +97,7 @@ class SettingsDialog(QDialog):
         self._settings.ip = ip
         self._settings.saves_laps = self.saves_laps.isChecked()
         self._settings.has_instructions = self.has_instructions.isChecked()
+        self._settings.has_engineer = self.has_engineer.isChecked()
         super().accept()
 
 

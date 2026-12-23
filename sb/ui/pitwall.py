@@ -16,6 +16,7 @@ from sb.race.session import RaceSession
 from sb.race.state import DrivingState, RaceState
 from sb.ui.background import skip_in_garbage_collection
 from sb.ui.drive_view import DriveModel
+from sb.ui.engineer import Engineer, Voice
 from sb.ui.lap_keeper import LapKeeper, extras_of_last_lap
 from sb.ui.saved_session import SavedLap, SessionLoader
 from sb.ui.tips import Tip, make_tips
@@ -44,6 +45,7 @@ class LibraryOverview:
 class PitwallOptions:
     is_saving: bool = True
     has_instructions: bool = True
+    has_engineer: bool = True
 
 
 @dataclass(frozen=True)
@@ -57,7 +59,7 @@ class Lesson:
 class Pitwall(RaceListener):
     def __init__(
         self, library: LapLibrary | None, background: Background, detector: TrackSource,
-        options: PitwallOptions = PitwallOptions(),
+        options: PitwallOptions = PitwallOptions(), voice: Voice | None = None,
     ) -> None:
         self._library = library
         self._background = background
@@ -71,6 +73,7 @@ class Pitwall(RaceListener):
 
         self.session = RaceSession(RaceConfig(), self, detector)
         self.drive = DriveModel(self.session.data.target, options.has_instructions)
+        self.engineer = Engineer(voice, options.has_engineer)
         self.keeper = LapKeeper(library, background, options.is_saving)
         self.saved = SessionLoader(library, background)
 
@@ -90,7 +93,9 @@ class Pitwall(RaceListener):
 
     def addPoint(self, curPoint: Point, curLap: Lap) -> None:
         self._update_tips()
-        self.drive.add_point(curPoint, self.session.state())
+        state = self.session.state()
+        self.drive.add_point(curPoint, state)
+        self.engineer.follow(state, self.drive.road)
 
     def completedLap(self, curPoint: Point, lastLap: Lap, isFullLap: bool) -> None:
         data = self.session.data
@@ -98,11 +103,13 @@ class Pitwall(RaceListener):
         self.keeper.add(lap, extras_of_last_lap(self.session.stints))
         can_compare = isFullLap and target is not None and target.valid
         self._use_lesson(Lesson(lap, target) if can_compare else None)
+        self.engineer.lap_finished(lap if isFullLap and lap.valid else None, target if can_compare else None)
         skip_in_garbage_collection()
 
     def newSession(self) -> None:
         self._use_lesson(None)
         self.drive.restart()
+        self.engineer.restart()
         self.keeper.restart()
         if self.session.state().track == self._track:  # another car, or else newTrack follows
             self._load_best_lap()

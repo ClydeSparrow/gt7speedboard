@@ -39,16 +39,17 @@ class DriveScreen(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent)
         self._view: DriveView | PitView | None = None
         self._said: str | None = None
+        self._has_engineer = False
 
     def show_view(self, view: DriveView | PitView) -> None:
         if view != self._view:
             self._view = view
             self.update()
 
-    def show_engineer(self, text: str | None) -> None:
+    def show_engineer(self, text: str | None, is_on: bool) -> None:
         """What the engineer says right now, None while there is silence"""
-        if text != self._said:
-            self._said = text
+        if (text, is_on) != (self._said, self._has_engineer):
+            self._said, self._has_engineer = text, is_on
             self.update()
 
     def paintEvent(self, event: QPaintEvent) -> None:
@@ -56,11 +57,11 @@ class DriveScreen(QWidget):
             painter.scale_to(self.width(), self.height())
             if isinstance(self._view, PitView):
                 _paint_pit(painter, self._view)
-                _paint_voice(painter, QRectF(40, 840, DESIGN_WIDTH - 80, 76), self._said)
+                _paint_voice(painter, QRectF(40, 840, DESIGN_WIDTH - 80, 76), self._said, self._has_engineer)
             elif self._view is not None:
                 _paint_drive(painter, self._view)
-                if self._said or self._view.is_panel_shown:
-                    _paint_voice(painter, QRectF(MARGIN, 800, CONTENT_WIDTH, 76), self._said)
+                if self._view.is_panel_shown:  # the large instructions need the room
+                    _paint_voice(painter, QRectF(MARGIN, 800, CONTENT_WIDTH, 76), self._said, self._has_engineer)
 
 
 def _paint_drive(painter: ScreenPainter, view: DriveView) -> None:
@@ -220,11 +221,11 @@ def _paint_pit_tyres(painter: ScreenPainter, view: PitView) -> None:
         _paint_tyre(painter, QRectF(472 + index * 250, 714, 242, 92), wheel, celsius)
 
 
-def _paint_voice(painter: ScreenPainter, area: QRectF, said: str | None) -> None:
+def _paint_voice(painter: ScreenPainter, area: QRectF, said: str | None, is_on: bool) -> None:
     painter.box(area, Colour.CARD)
     for index, height in enumerate(VOICE_BARS):
         height = height if said else VOICE_IDLE_BAR
         bar = QRectF(area.left() + 26 + index * 11, area.center().y() - height / 2, 6, height)
         painter.box(bar, Colour.FASTER if said else Colour.DIM, 3)
-    text, colour = (f"“{said}”", Colour.TEXT) if said else ("Engineer quiet", Colour.DIM)
+    text, colour = (f"“{said}”", Colour.TEXT) if said else ("Engineer quiet" if is_on else "Engineer off", Colour.DIM)
     painter.text(area.adjusted(104, 0, -176, 0), text, 32, colour, weight=MEDIUM)

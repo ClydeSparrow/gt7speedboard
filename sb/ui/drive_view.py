@@ -11,7 +11,7 @@ from sb.race.config import RaceConfig
 from sb.race.state import DrivingState, RaceState
 from sb.race.stints import TyreTemperatures
 from sb.ui.fuel import Fuel, FuelAdvice, FuelWarning, balance_text, laps_to_go, pit_advice, short_warning
-from sb.ui.guide import COUNTDOWN_SECONDS, Cue, TargetGuide
+from sb.ui.guide import COUNTDOWN_SECONDS, Cue, RoadAhead, TargetGuide
 
 if TYPE_CHECKING:
     from sb.gt7telepoint import Point
@@ -147,6 +147,7 @@ class DriveModel:
         self._tips: Sequence[Tip] = ()
         self._switch = PanelSwitch()
         self._cue = Cue()
+        self.road = RoadAhead(calm_seconds=0)
         self._calm_frames = 0.0
         self._held_frames = 0
         self._difference_ms: float | None = None
@@ -160,8 +161,8 @@ class DriveModel:
         self._guide = None
 
     def set_instructions(self, has_instructions: bool) -> None:
+        """Without them the guide still works for the engineer"""
         self.has_instructions = has_instructions
-        self._guide = None
 
     def add_point(self, point: Point, state: RaceState) -> None:
         self._tyres = tuple(round(value) for value in TyreTemperatures.of(point).values())
@@ -181,14 +182,18 @@ class DriveModel:
             self._held_frames += 1
             if self._held_frames > MAX_HELD_FRAMES:
                 self._cue, self._calm_frames, self._difference_ms = Cue(), float("inf"), None
+                self.road = RoadAhead()
             return
 
         self._held_frames = 0
         self._follow_difference(state)
         if self._guide is None or self._guide.lap is not state.target_lap:
-            self._guide = TargetGuide(state.target_lap, self._tips if self.has_instructions else (), self.has_instructions)
-        self._cue = self._guide.cue_at(index)
-        self._calm_frames = self._guide.calm_frames_from(index)
+            self._guide = TargetGuide(state.target_lap, self._tips)
+        self.road = self._guide.road_from(index)
+        if self.has_instructions:
+            self._cue, self._calm_frames = self._guide.cue_at(index), self._guide.calm_frames_from(index)
+        else:
+            self._cue, self._calm_frames = Cue(), float("inf")
 
     def _follow_difference(self, state: RaceState) -> None:
         self._difference_ms = state.time_difference_ms
