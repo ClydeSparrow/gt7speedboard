@@ -16,6 +16,7 @@ from sb.race.stints import LapFigures, Stint, StintLog, TyreTemperatures
 from sb.ui.home import HomeScreen
 from sb.ui.report import HomeView, LapEntry, build_session_cards, library_text
 from sb.ui.review import ReviewScreen
+from test_lap_comparator import CRUISE_KMH, FIRST_CORNER, TWO_CORNERS, _between, _drive
 
 LAP_COUNT = 30
 Key = Qt.Key
@@ -124,3 +125,18 @@ def test_should_list_the_newest_session_first() -> None:
 ])
 def test_should_tell_the_library_size(size: int, lap_count: int | None, expected_output: str) -> None:
     assert library_text(HomeView("", "", True, [], [], size, lap_count)) == expected_output
+
+
+def test_should_show_the_possible_lap_only_with_enough_laps(application: QApplication) -> None:
+    laps = [LapEntry(n, n, _drive(TWO_CORNERS, speed=_between(*FIRST_CORNER, 180 - 5 * n, CRUISE_KMH)), False)
+            for n in range(1, 7)]
+    titles = []
+    for lap_count in (4, 6):
+        screen = ReviewScreen()
+        screen.show_laps(laps[:lap_count], StintLog(60), None, "", None)
+        press(screen, Key.Key_P)
+        screen.grab()
+        titles.append((screen._possible.corners.subtitle, screen._possible.model_laps))
+
+    assert titles[0] == ("Drive 1 more valid lap to see this page", [])
+    assert titles[1][1][0] == "lap 2"

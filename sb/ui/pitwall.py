@@ -8,6 +8,7 @@ from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING
 
 from sb.analysis.lap_comparator import AnchoredComparer
+from sb.analysis.sections import MIN_LAPS, SectionStudy
 from sb.lap_library import LapLibrary, LapOrder, LapQuery, LapRecord, SessionSummary
 from sb.race.config import RaceConfig
 from sb.race.listener import RaceListener
@@ -15,7 +16,7 @@ from sb.race.session import RaceSession
 from sb.race.state import DrivingState, RaceState
 from sb.ui.drive_view import DriveModel
 from sb.ui.lap_keeper import LapKeeper, extras_of_last_lap
-from sb.ui.tips import make_tips
+from sb.ui.tips import Tip, make_tips
 
 if TYPE_CHECKING:
     from sb.gt7telepoint import Point
@@ -62,6 +63,7 @@ class Pitwall(RaceListener):
         self._newest_request: object = None
         self._packets_away = MIN_AWAY_PACKETS
         self._comparer = AnchoredComparer()
+        self._study_comparer = AnchoredComparer()  # for the worker thread only
         self._lesson: Lesson | None = None
         self._tips_anchor: Lap | None = None
 
@@ -133,7 +135,30 @@ class Pitwall(RaceListener):
             return
         self._tips_anchor = anchor
         lap = self._lesson.lap
-        self.drive.set_tips(make_tips(self._comparer.compare(lap, self._lesson.target, anchor), lap.points))
+        known_laps = self._usable_laps(anchor)
+        if len(known_laps) >= MIN_LAPS:
+            self._study_laps(known_laps, anchor)
+        else:
+            self.drive.set_tips(make_tips(self._comparer.compare(lap, self._lesson.target, anchor), lap.points))
+
+    def _usable_laps(self, anchor: Lap) -> list[Lap]:
+        laps = [entry.lap for entry in self.keeper.laps if entry.lap.valid and not entry.is_rejected]
+        return laps if any(lap is anchor for lap in laps) else [*laps, anchor]
+
+    def _study_laps(self, known_laps: list[Lap], anchor: Lap) -> None:
+        """Compares each corner with a lap that was good there. The best lap can be slow in some corners,
+        and measuring all laps takes too long for the time between two packets."""
+        lesson = self._lesson
+
+        def work() -> list[Tip]:
+            study = SectionStudy(known_laps, anchor, self._study_comparer)
+            return make_tips(study.compare(lesson.lap), lesson.lap.points)
+
+        def use(tips: list[Tip]) -> None:
+            if lesson is self._lesson and anchor is self._tips_anchor:
+                self.drive.set_tips(tips)
+
+        self._background.submit(work, use)
 
     def _load_best_lap(self) -> None:
         library, wanted = self._library, self._track_and_car()

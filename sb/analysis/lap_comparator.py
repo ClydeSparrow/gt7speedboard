@@ -59,6 +59,7 @@ class MeasuredLap:
 
     corners: list[CornerSegment | None]
     braking_distances: list[float | None]  # along the anchor lap
+    section_times_ms: list[float | None]  # up to the first corner, then each corner with the straight after it
 
 
 class AnchoredComparer:
@@ -73,17 +74,24 @@ class AnchoredComparer:
 
     def compare(self, lap: Lap, other: Lap, anchor: Lap) -> LapComparison:
         """Deltas are lap minus other"""
-        if anchor is not self._anchor:
-            self._anchor, self._reference = anchor, build_reference_corners(anchor.points)
-            self._measured = {}
+        self._use_anchor(anchor)
         if self._reference is None:
             return LapComparison(0, [], [])
         return _compare_measured(self._measure(lap), self._measure(other))
 
+    def section_times(self, lap: Lap, anchor: Lap) -> list[float | None]:
+        self._use_anchor(anchor)
+        return [] if self._reference is None else self._measure(lap).section_times_ms
+
+    def _use_anchor(self, anchor: Lap) -> None:
+        if anchor is not self._anchor:
+            self._anchor, self._reference = anchor, build_reference_corners(anchor.points)
+            self._measured = {}
+
     def _measure(self, lap: Lap) -> MeasuredLap:
         if lap not in self._measured:
             reference = self._reference
-            self._measured[lap] = (MeasuredLap(reference.corners, reference.braking_distances)
+            self._measured[lap] = (_as_measured(reference, len(lap.points))
                                    if lap is self._anchor else _measure_lap(lap.points, reference))
         return self._measured[lap]
 
@@ -110,14 +118,28 @@ def compare_lap(points: list[Point], reference: ReferenceCorners | None) -> LapC
         corners = segment_corners(points)
         return LapComparison(len(corners), corners, [])
 
-    return _compare_measured(_measure_lap(points, reference),
-                             MeasuredLap(reference.corners, reference.braking_distances))
+    return _compare_measured(_measure_lap(points, reference), _as_measured(reference, len(points)))
+
+
+def _as_measured(reference: ReferenceCorners, point_count: int) -> MeasuredLap:
+    entries = [corner.entry_index for corner in reference.corners]
+    return MeasuredLap(reference.corners, reference.braking_distances,
+                       _section_times(entries, reference.corners, point_count))
+
+
+def _section_times(
+    entries: list[float | None], corners: list[CornerSegment | None], point_count: int
+) -> list[float | None]:
+    boundaries = [0.0, *entries, float(point_count)]
+    is_driven = [True, *(corner is not None for corner in corners)]
+    return [(end - start) * MS_PER_FRAME if driven and start is not None and end is not None else None
+            for driven, start, end in zip(is_driven, boundaries, boundaries[1:])]
 
 
 def _measure_lap(points: list[Point], reference: ReferenceCorners) -> MeasuredLap:
     if len(points) < MIN_LAP_POINTS:
         missing = [None] * len(reference.corners)
-        return MeasuredLap(missing, missing)
+        return MeasuredLap(missing, missing, [None, *missing])
 
     path = LapPath(points)
     projection = TrackProjection(reference.gates, path)
@@ -125,7 +147,7 @@ def _measure_lap(points: list[Point], reference: ReferenceCorners) -> MeasuredLa
     return MeasuredLap(corners, [
         None if start is None else projection.reference_distance_at(start)
         for start in _braking_starts(points, corners)
-    ])
+    ], _section_times([projection.frame_at(c.entry_index) for c in reference.corners], corners, len(points)))
 
 
 def _compare_measured(lap: MeasuredLap, other: MeasuredLap) -> LapComparison:
@@ -235,7 +257,7 @@ def _compute_delta(
     apex_speed_delta = current.apex_speed - reference.apex_speed
     exit_speed_delta = current.exit_speed - reference.exit_speed
 
-    return CornerDelta(
+    delta = CornerDelta(
         corner_id=reference.corner_id,
         time_delta_ms=time_delta,
         entry_speed_delta=entry_speed_delta,
@@ -243,19 +265,15 @@ def _compute_delta(
         exit_speed_delta=exit_speed_delta,
         brake_point_delta_m=brake_point_delta,
         max_brake_delta=current.max_brake - reference.max_brake,
-        classification=_classify(
-            time_delta, entry_speed_delta, apex_speed_delta, exit_speed_delta, brake_point_delta
-        ),
+        classification="",
     )
+    delta.classification = classify(delta)
+    return delta
 
 
-def _classify(
-    time_delta: float,
-    entry_speed_delta: float,
-    apex_speed_delta: float,
-    exit_speed_delta: float,
-    brake_point_delta: float | None,
-) -> str:
+def classify(delta: CornerDelta) -> str:
+    """The main reason for the time difference"""
+    time_delta, brake_point_delta = delta.time_delta_ms, delta.brake_point_delta_m
     if time_delta < -ON_PACE_THRESHOLD_MS:
         return "GAINED TIME"
     # Small losses keep their reason, because driving tips can be set to start below the threshold
@@ -263,10 +281,10 @@ def _classify(
         return "ON PACE"
     if brake_point_delta is not None and brake_point_delta < -BRAKE_POINT_THRESHOLD_M:
         return "BRAKED EARLY"
-    if apex_speed_delta < -SPEED_THRESHOLD_KMH:
+    if delta.apex_speed_delta < -SPEED_THRESHOLD_KMH:
         return "SLOW APEX"
-    if entry_speed_delta < -SPEED_THRESHOLD_KMH:
+    if delta.entry_speed_delta < -SPEED_THRESHOLD_KMH:
         return "SLOW ENTRY"
-    if exit_speed_delta < -SPEED_THRESHOLD_KMH:
+    if delta.exit_speed_delta < -SPEED_THRESHOLD_KMH:
         return "SLOW EXIT"
     return "LOST TIME"

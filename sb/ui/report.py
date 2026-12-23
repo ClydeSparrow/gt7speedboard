@@ -250,8 +250,8 @@ def build_corners_view(
         subtitle=_corners_subtitle(selection, reference, difference),
         corners=_corner_lines(comparison, losses, None if reference is None else _short_name(selection)),
         split=lap_split_text(difference, comparison) if difference is not None else "",
-        map_line=_map_line(entry.lap if entry.lap.valid or reference is None else reference),
-        marks=_map_marks(entry.lap, comparison, losses),
+        map_line=map_line(entry.lap if entry.lap.valid or reference is None else reference),
+        marks=map_marks(entry.lap, comparison, [delta.corner_id for delta in losses]),
         advice=[_advice(delta) for delta in losses],
         has_reference=reference is not None,
     )
@@ -360,14 +360,14 @@ def _largest_speed_loss(delta: CornerDelta) -> str:
     return f"{-change:.0f} km/h slower at {place}" if round(change) < 0 else "No clear cause"
 
 
-def _map_line(lap: Lap) -> list[Position]:
+def map_line(lap: Lap) -> list[Position]:
     line = _positions(lap, 0, len(lap.points))
     return line + line[:1] if lap.valid else line
 
 
-def _map_marks(lap: Lap, comparison: LapComparison, losses: list[CornerDelta]) -> list[MapMark]:
+def map_marks(lap: Lap, comparison: LapComparison, corner_ids: list[int]) -> list[MapMark]:
     corners = {corner.corner_id: corner for corner in comparison.corners}
-    marked = [corners[delta.corner_id] for delta in losses]
+    marked = [corners[corner_id] for corner_id in corner_ids]
     return [
         MapMark(corner.corner_id, _positions(lap, corner.entry_index, corner.exit_index + 1),
                 *_positions(lap, corner.apex_index, corner.apex_index + 1))

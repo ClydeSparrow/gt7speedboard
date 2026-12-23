@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from enum import Enum, auto
 
 from PyQt6.QtCore import QPointF, QRectF, Qt, pyqtSignal
 from PyQt6.QtGui import QColor, QFont, QHideEvent, QKeyEvent, QMouseEvent, QPaintEvent, QPen, QPolygonF, QWheelEvent
@@ -12,6 +13,7 @@ from sb.analysis.lap_comparator import ON_PACE_THRESHOLD_MS, AnchoredComparer, L
 from sb.laps import Lap
 from sb.race.stints import StintLog
 from sb.ui.fuel_tyres import paint_fuel_tyres
+from sb.ui.possible_lap import PossibleLapView, build_possible_lap_view
 from sb.ui.report import (
     CornerLine,
     CornersView,
@@ -50,11 +52,21 @@ MAP_DRAWING_SIZE = (460, 330)
 LABEL_WIDTH, LABEL_HEIGHT = 48, 34
 LABEL_OFFSETS = ((0, 0), (0, -40), (0, 40), (54, 0), (-54, 0), (54, -40), (-54, 40), (0, -80), (0, 80))
 
-CORNERS_HINT = "↑ ↓ lap      C compare with      X reject lap      F fuel and tyres      Space Drive      R record"
+CORNERS_HINT = "↑ ↓ lap      C compare with      X reject lap      P possible lap      F fuel and tyres      Space Drive      R record"
 CHOOSING_HINT = "↑ ↓ choose      Enter compare      C automatic      Esc cancel"
 FUEL_HINT = ("dashed line: pit stop      fuel added and stopped: at the end of the stint"
-             "      F back to corners      Space Drive      R record")
+             "      F back to laps      P possible lap      Space Drive      R record")
+POSSIBLE_HINT = "P back to laps      F fuel and tyres      Space Drive      R record"
 NO_LAPS_HINT = "Space Drive      R record"
+
+
+class Page(Enum):
+    LAPS = auto()
+    FUEL = auto()
+    POSSIBLE_LAP = auto()
+
+
+PAGE_KEYS = {Qt.Key.Key_F: Page.FUEL, Qt.Key.Key_P: Page.POSSIBLE_LAP}
 
 
 class LapList:
@@ -107,7 +119,8 @@ class ReviewScreen(QWidget):
         self._comparer = AnchoredComparer()
         self._selection = LapSelection()
         self._lap_list = LapList()
-        self._shows_fuel = False
+        self._page = Page.LAPS
+        self._possible: PossibleLapView | None = None  # built when it is looked at
         self._track = self._car_name = ""
         self._corners: CornersView | None = None
         self._fuel_tyres = FuelTyresView("")
@@ -129,6 +142,8 @@ class ReviewScreen(QWidget):
             comparison = _compare(self._comparer, selection)
             self._corners = build_corners_view(selection, reference, comparison)
             self._lap_list.scroll_to(selection.entries.index(selection.candidate or selection.selected))
+        is_possible_shown = self._corners is not None and self._page is Page.POSSIBLE_LAP
+        self._possible = build_possible_lap_view(selection, self._comparer) if is_possible_shown else None
         self.update()
 
     def keyPressEvent(self, event: QKeyEvent) -> None:
@@ -140,7 +155,7 @@ class ReviewScreen(QWidget):
         self._refresh()
 
     def _action(self, key: int) -> Callable[[], None] | None:
-        if self._corners is None or (self._shows_fuel and key != Qt.Key.Key_F):
+        if self._corners is None or (self._page is not Page.LAPS and key not in PAGE_KEYS):
             return None
 
         selection = self._selection
@@ -156,19 +171,19 @@ class ReviewScreen(QWidget):
             actions = {
                 Qt.Key.Key_C: selection.start_choosing,
                 Qt.Key.Key_X: lambda: self.reject_requested.emit(selection.selected.key),
-                Qt.Key.Key_F: self._toggle_fuel,
+                **{page_key: lambda page=page: self._toggle(page) for page_key, page in PAGE_KEYS.items()},
             }
         return (moves | actions).get(key)
 
-    def _toggle_fuel(self) -> None:
-        self._shows_fuel = not self._shows_fuel
+    def _toggle(self, page: Page) -> None:
+        self._page = Page.LAPS if self._page is page else page
 
     def hideEvent(self, event: QHideEvent) -> None:
         self._selection.cancel_choosing()
 
     def mousePressEvent(self, event: QMouseEvent) -> None:
         row = self._lap_list.row_at(_design_position(event.position(), self))
-        if self._shows_fuel or row is None:
+        if self._page is not Page.LAPS or row is None:
             event.ignore()
             return
         self._selection.pick(self._selection.entries[row])
@@ -183,7 +198,9 @@ class ReviewScreen(QWidget):
             painter.scale_to(self.width(), self.height())
             if self._corners is None:
                 _paint_empty(painter)
-            elif self._shows_fuel:
+            elif self._possible is not None:
+                self._paint_possible_lap(painter, self._possible)
+            elif self._page is Page.FUEL:
                 _paint_heading(painter, "Fuel and tyres", self._fuel_tyres.subtitle, self._track, self._car_name)
                 if self._fuel_tyres.fuel_percent:
                     paint_fuel_tyres(painter, self._fuel_tyres)
@@ -191,6 +208,16 @@ class ReviewScreen(QWidget):
             else:
                 _paint_heading(painter, self._corners.title, self._corners.subtitle, self._track, self._car_name)
                 self._paint_corners(painter)
+
+    def _paint_possible_lap(self, painter: ScreenPainter, view: PossibleLapView) -> None:
+        corners = view.corners
+        _paint_heading(painter, corners.title, corners.subtitle, self._track, self._car_name)
+        if corners.corners:
+            _paint_model_laps(painter, view.model_laps)
+            _paint_corner_lines(painter, corners, "WHAT YOU USUALLY LOSE")
+            _paint_map(painter, corners)
+            _paint_advice(painter, corners, "COSTS YOU MOST")
+        _paint_hint(painter, POSSIBLE_HINT)
 
     def _paint_corners(self, painter: ScreenPainter) -> None:
         self._lap_list.paint(painter, self._selection)
@@ -274,13 +301,31 @@ def _paint_scroll_bar(painter: ScreenPainter, first_row: int, row_count: int) ->
                 Colour.NEUTRAL, 2)
 
 
-def _paint_corner_lines(painter: ScreenPainter, view: CornersView) -> None:
-    _paint_card(painter, CORNERS_AREA, "WHERE THE TIME WENT" if view.has_reference else "TIME IN EACH CORNER")
+def _paint_model_laps(painter: ScreenPainter, names: list[str]) -> None:
+    """Next to the lines of the corners"""
+    _paint_card(painter, LAPS_AREA, "GOOD EXAMPLE")
+    height = _corner_row_height(len(names))
+    for index, name in enumerate(names):
+        area = QRectF(66, CORNER_ROWS.top() + index * height, 220, height)
+        painter.text(area, f"T{index + 1}", _corner_text_size(height), Colour.DIM)
+        painter.text(area, name, _corner_text_size(height), align=ALIGN_RIGHT)
+
+
+def _corner_row_height(count: int) -> float:
+    return min(CORNER_ROWS.height() / count, MAX_CORNER_ROW_HEIGHT)
+
+
+def _corner_text_size(row_height: float) -> int:
+    return min(26, int(row_height * 0.72))
+
+
+def _paint_corner_lines(painter: ScreenPainter, view: CornersView, title: str = "WHERE THE TIME WENT") -> None:
+    _paint_card(painter, CORNERS_AREA, title if view.has_reference else "TIME IN EACH CORNER")
     if not view.corners:
         painter.text(QRectF(358, 218, 512, 60), "No corners found on this lap", 26, Colour.DIM)
         return
 
-    height = min(CORNER_ROWS.height() / len(view.corners), MAX_CORNER_ROW_HEIGHT)
+    height = _corner_row_height(len(view.corners))
     differences = [abs(line.difference_ms) for line in view.corners if line.difference_ms is not None]
     scale = MAX_BAR_WIDTH / max(MIN_BAR_SCALE_MS, *differences, 0)
     for index, line in enumerate(view.corners):
@@ -291,7 +336,7 @@ def _paint_corner_lines(painter: ScreenPainter, view: CornersView) -> None:
 
 
 def _paint_corner(painter: ScreenPainter, line: CornerLine, area: QRectF, scale: float) -> None:
-    size = min(26, int(area.height() * 0.72))
+    size = _corner_text_size(area.height())
     colour = Colour.TEXT if line.is_highlighted else Colour.DIM
     painter.text(QRectF(area.left(), area.top(), 70, area.height()), f"T{line.corner_id}", size, colour)
     value_area = QRectF(ZERO_X + 14, area.top(), area.right() - ZERO_X - 14, area.height())
@@ -344,8 +389,8 @@ def _label_area(apex: QPointF, placed: list[QRectF]) -> QRectF:
     return next(free, areas[0])
 
 
-def _paint_advice(painter: ScreenPainter, view: CornersView) -> None:
-    _paint_card(painter, ADVICE_AREA, "WORK ON THESE")
+def _paint_advice(painter: ScreenPainter, view: CornersView, title: str = "WORK ON THESE") -> None:
+    _paint_card(painter, ADVICE_AREA, title)
     if not view.advice:
         text = "No corner cost you time" if view.has_reference else "Drive another valid lap to compare"
         painter.text(QRectF(942, 670, 508, 60), text, 28, Colour.DIM, weight=MEDIUM)

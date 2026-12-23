@@ -4,10 +4,12 @@ from types import SimpleNamespace
 import pytest
 
 from sb.analysis.lap_comparator import AnchoredComparer, LapComparison
+from sb.lap_library import LapExtras
 from sb.laps import Lap
 from sb.ui.background import Background
 from sb.ui.lap_keeper import LapKeeper
-from sb.ui.pitwall import Pitwall
+from sb.ui.pitwall import Lesson, Pitwall
+from test_lap_comparator import CRUISE_KMH, FIRST_CORNER, SECOND_CORNER, TWO_CORNERS, _between, _drive
 from test_race_session import CAR, OTHER_CAR, Driver, FakeDetector, make_point
 
 SPA = "Spa - Full"
@@ -122,6 +124,24 @@ def test_should_number_the_tips_after_a_new_best_lap_by_that_lap(
 
     previous_best, new_best = pitwall.session.data.previousLaps
     assert compared == [(new_best, previous_best, new_best)]
+
+
+def test_should_give_tips_for_a_corner_that_the_best_lap_got_wrong(
+    library: FakeLibrary, detector: FakeDetector,
+) -> None:
+    pitwall = Pitwall(library, DirectWork(), detector)
+    best = _drive(TWO_CORNERS, speed=_between(*SECOND_CORNER, 150, CRUISE_KMH))
+    good_second = [_drive(TWO_CORNERS, speed=_between(*FIRST_CORNER, 120, CRUISE_KMH)) for _ in range(5)]
+    tips = []
+    pitwall.drive.set_tips = tips.append
+    for lap in (*good_second, best):
+        pitwall.keeper.add(lap, LapExtras())
+    pitwall.session.set_reference_lap(best)
+
+    pitwall._use_lesson(Lesson(best, good_second[0]))
+    pitwall._update_tips()
+
+    assert [(tip.corner, tip.advice) for tip in tips[-1]] == [("T2", "CARRY SPEED")]
 
 
 def test_should_finish_saving_before_closing() -> None:
