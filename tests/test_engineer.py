@@ -3,13 +3,16 @@ from types import SimpleNamespace
 
 import pytest
 
+from sb.analysis.corner_segmenter import MS_PER_FRAME
 from sb.race.state import DrivingState, RaceState
+from sb.ui.corner_watch import CornerTask, PlacedTask
 from sb.ui.engineer import Engineer
-from sb.ui.guide import RoadAhead
+from sb.ui.guide import RoadAhead, UpcomingTip
 from sb.ui.phrases import lap_phrase, spoken_seconds, tip_phrase
 
 CLEAR, BRAKING = RoadAhead(), RoadAhead(is_braking=True)
-TIP = SimpleNamespace(corner="T5", advice="CARRY SPEED")
+TIP, UNKNOWN_REASON = (SimpleNamespace(corner=corner, advice=advice)
+                       for corner, advice in (("T5", "CARRY SPEED"), ("T4", "PUSH")))
 TIP_TEXT = "Turn 5, carry more speed"
 FULL, PER_LAP = 1.0, 0.1
 
@@ -49,13 +52,21 @@ def make_lap(milliseconds: int) -> SimpleNamespace:
 
 
 def approach(seconds: float) -> RoadAhead:
-    return RoadAhead(calm_seconds=0, tip=TIP, seconds_to_corner=seconds)
+    return RoadAhead(calm_seconds=0, tips=(UpcomingTip(UNKNOWN_REASON, 0.5), UpcomingTip(TIP, seconds)))
+
+
+def drive_turn_5(engineer: Engineer, saved_ms: float, seconds_to_brake: float = 9) -> None:
+    """Points 100 to 200 of the target lap, which took 2 s in the lap with the tip"""
+    task = CornerTask("T5", None, None, time_ms=2000, loss_ms=300)
+    for index, elapsed_ms in ((90, 1500), (100, 1700), (200, 3700 - saved_ms)):
+        road = RoadAhead(index=index, tasks=(PlacedTask(task, 100, 200),), seconds_to_brake=seconds_to_brake, calm_seconds=0)
+        engineer.follow(make_state(time_difference_ms=elapsed_ms - index * MS_PER_FRAME), road)
 
 
 @pytest.mark.parametrize(("spare_seconds", "expected_output"), [
-    pytest.param(3.5, [], id="too early"),
-    pytest.param(2.9, [TIP_TEXT], id="ends with the countdown"),
-    pytest.param(0.3, [], id="too late to be useful"),
+    pytest.param(5.0, [], id="too early"),
+    pytest.param(4.4, [TIP_TEXT], id="with time to think, although T4 has a tip nobody can say"),
+    pytest.param(1.0, [], id="too late to be useful"),
 ])
 def test_should_say_a_tip_shortly_before_its_corner(
     engineer: Engineer, voice: FakeVoice, spare_seconds: float, expected_output: list[str],
@@ -97,6 +108,32 @@ def test_should_call_the_driver_in_before_the_tank_is_empty(
         engineer.follow(make_state(fuel_level=fuel_level, lap_progress=progress), CLEAR)
 
     assert voice.said == expected_output
+
+
+@pytest.mark.parametrize(("saved_ms", "lap_count", "expected_output"), [
+    pytest.param(200, 1, ["Good, turn 5. 2 tenths better"], id="solved"),
+    pytest.param(200, 3, ["Yes! Turn 5 sorted, 2 tenths better"], id="solved after many laps"),
+    pytest.param(120, 1, [], id="less than half of the loss"),
+    pytest.param(-100, 1, [], id="worse"),
+])
+def test_should_praise_a_corner_that_went_better_than_with_the_tip(
+    engineer: Engineer, voice: FakeVoice, saved_ms: float, lap_count: int, expected_output: list[str],
+) -> None:
+    for _ in range(lap_count):
+        engineer.use_tips(["T5"])
+
+    drive_turn_5(engineer, saved_ms)
+
+    assert voice.said == expected_output
+
+
+def test_should_praise_with_the_lap_time_if_there_was_no_moment_before(engineer: Engineer, voice: FakeVoice) -> None:
+    drive_turn_5(engineer, saved_ms=200, seconds_to_brake=1)
+    before_line = list(voice.said)
+    engineer.lap_finished(make_lap(96_300), None)
+    engineer.follow(make_state(laps_left=1), CLEAR)
+
+    assert (before_line, voice.said) == ([], ["Last lap. 1 36.3. Better in turn 5. Position 8"])
 
 
 def test_should_guide_through_a_pit_stop(engineer: Engineer, voice: FakeVoice) -> None:

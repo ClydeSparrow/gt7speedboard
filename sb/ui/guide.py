@@ -8,8 +8,10 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from sb.race.config import RaceConfig
+from sb.ui.corner_watch import PlacedTask
 
 if TYPE_CHECKING:
+    from sb.ui.corner_watch import CornerTask
     from sb.gt7telepoint import Point
     from sb.laps import Lap
     from sb.ui.tips import Tip
@@ -27,6 +29,7 @@ THROTTLE_HELD_FRAMES = 30
 THROTTLE_CUE_FRAMES = 60
 # Braking that ends earlier before a corner was for the corner before it
 MAX_ROLLING_FRAMES = 60
+SEARCH_STEP = 10
 
 
 @dataclass(frozen=True)
@@ -42,13 +45,21 @@ class Cue:
 
 
 @dataclass(frozen=True)
+class UpcomingTip:
+    tip: Tip
+    seconds_to_corner: float  # until braking for it
+
+
+@dataclass(frozen=True)
 class RoadAhead:
     """What the engineer needs to find a good moment. Unknown means that nothing is in the way."""
 
     is_braking: bool = False
     calm_seconds: float = math.inf
-    tip: Tip | None = None  # for the next corner that has one
-    seconds_to_corner: float = math.inf  # until braking for it
+    seconds_to_brake: float = math.inf
+    tips: tuple[UpcomingTip, ...] = ()
+    index: int | None = None  # on the target lap
+    tasks: tuple[PlacedTask, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -72,6 +83,8 @@ class TargetGuide:
         self._shown_tips = sorted(
             ((_tip_stretch(lap, tip, braking), tip) for tip in tips), key=lambda shown: shown[0].end)
 
+        self._tasks = tuple(_placed(lap, tip.task) for tip in tips if tip.task is not None)
+
         size = len(lap.points)
         self._frames_to_brake = _frames_to_next(braking, size)
         self._is_throttle_point = _throttle_points(lap.points)
@@ -92,12 +105,14 @@ class TargetGuide:
         return self._calm_frames[index]
 
     def road_from(self, index: int) -> RoadAhead:
-        stretch, tip = next((shown for shown in self._shown_tips if shown[0].end > index), (None, None))
         return RoadAhead(
             is_braking=self._frames_to_brake[index] == 0,
             calm_seconds=self._calm_frames[index] / RaceConfig.psFPS,
-            tip=tip,
-            seconds_to_corner=(stretch.end - index) / RaceConfig.psFPS if stretch else math.inf,
+            seconds_to_brake=self._frames_to_brake[index] / RaceConfig.psFPS,
+            tips=tuple(UpcomingTip(tip, (stretch.end - index) / RaceConfig.psFPS)
+                       for stretch, tip in self._shown_tips if stretch.end > index),
+            index=index,
+            tasks=self._tasks,
         )
 
     def _tip_at(self, index: int) -> Tip | None:
@@ -153,9 +168,23 @@ def _throttle_points(points: list[Point]) -> list[bool]:
     return result
 
 
+def _closest_index(lap: Lap, point: Point) -> int:
+    """Looks at a few points first, because looking at all of them for every tip stops the screen for 0.1 s"""
+    def distance(index: int) -> float:
+        return point.distance(lap.points[index])
+
+    near = min(range(0, len(lap.points), SEARCH_STEP), key=distance)
+    return min(range(max(near - SEARCH_STEP, 0), min(near + SEARCH_STEP + 1, len(lap.points))), key=distance)
+
+
+def _placed(lap: Lap, task: CornerTask) -> PlacedTask:
+    first, end = (_closest_index(lap, point) for point in (task.start, task.end))
+    return PlacedTask(task, first, end)
+
+
 def _tip_stretch(lap: Lap, tip: Tip, braking: list[Stretch]) -> Stretch:
     """Until the braking for that corner begins, or its entry if the target lap does not brake there"""
-    first, entry, apex = (lap.findClosestPointNoLimit(p)[1] for p in (tip.start, tip.entry, tip.apex))
+    first, entry, apex = (_closest_index(lap, p) for p in (tip.start, tip.entry, tip.apex))
     starts = [stretch.first for stretch in braking
               if first < stretch.first <= apex and stretch.end > entry - MAX_ROLLING_FRAMES]
     return Stretch(first, starts[-1] if starts else entry)

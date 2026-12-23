@@ -172,7 +172,11 @@ class Pitwall(RaceListener):
         if len(known_laps) >= MIN_LAPS:
             self._study_laps(known_laps, anchor)
         else:
-            self.drive.set_tips(make_tips(self._comparer.compare(lap, self._lesson.target, anchor), lap.points))
+            self._use_tips(make_tips(self._comparer.compare(lap, self._lesson.target, anchor), lap.points))
+
+    def _use_tips(self, tips: list[Tip]) -> None:
+        self.drive.set_tips(tips)
+        self.engineer.use_tips(tip.corner for tip in tips)
 
     def _usable_laps(self, anchor: Lap) -> list[Lap]:
         laps = [entry.lap for entry in self.keeper.laps if entry.lap.valid and not entry.is_rejected]
@@ -189,7 +193,7 @@ class Pitwall(RaceListener):
 
         def use(tips: list[Tip]) -> None:
             if lesson is self._lesson and anchor is self._tips_anchor:
-                self.drive.set_tips(tips)
+                self._use_tips(tips)
 
         self._background.submit(work, use)
 

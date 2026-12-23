@@ -201,7 +201,7 @@ def test_should_announce_a_stop_that_is_near(level: float, expected_output: str)
     pytest.param(-6.6, "BRAKE LATER +7 m", id="small"),
 ])
 def test_should_suggest_a_small_step_for_braking_later(brake_delta: float, expected_output: str) -> None:
-    corner = SimpleNamespace(corner_id=4, entry_index=100, apex_index=150)
+    corner = SimpleNamespace(corner_id=4, entry_index=100, apex_index=150, exit_index=200)
     delta = CornerDelta(4, 200.0, 0, 0, 0, brake_delta, 0, "BRAKED EARLY")
     points = [SimpleNamespace(position_x=0, position_y=0, position_z=0)] * 200
 

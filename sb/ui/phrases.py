@@ -8,10 +8,12 @@ from sb.ui.fuel import Fuel, Need, pit_advice
 
 if TYPE_CHECKING:
     from sb.laps import Lap
+    from sb.ui.corner_watch import Improvement
     from sb.ui.tips import Tip
 
 BOX_NOW, BOX_REMINDER, LAST_LAP = "Box this lap", "Box, box", "Last lap"
 FIRST_BOX_CALL_LAPS = 3
+LONG_PROBLEM_LAPS = 3
 SPOKEN_ADVICE = {
     "BRAKE LATER": "brake a little later",
     "CARRY SPEED": "carry more speed",
@@ -36,18 +38,35 @@ def tip_phrase(tip: Tip) -> str | None:
     return f"Turn {tip.corner.removeprefix('T')}, {advice}"
 
 
+def praise_phrase(improvement: Improvement, lap_count: int) -> str:
+    """lap_count: how many laps in a row this corner had a tip"""
+    gain = _tenths_phrase(improvement.gain_ms)
+    if lap_count >= LONG_PROBLEM_LAPS:
+        return f"Yes! Turn {improvement.corner[1:]} sorted, {gain} better"
+    return f"Good, turn {improvement.corner[1:]}. {gain} better"
+
+
+def late_praise_phrase(corners: list[str]) -> str:
+    """For a moment after the corner"""
+    return "Better in turn " + " and ".join(corner[1:] for corner in corners)
+
+
 def lap_phrase(lap: Lap, target: Lap | None) -> str:
     time = _time_phrase(lap.time)
     if target is None:
         return time
-    tenths = round((lap.time - target.time) / 100)
     if lap.time < target.time:
         return f"New best, {time}"
-    if tenths == 0:
+    if lap.time - target.time < 50:
         return f"{time}, level with your best"
+    return f"{time}, {_tenths_phrase(lap.time - target.time)} off"
+
+
+def _tenths_phrase(milliseconds: float) -> str:
+    tenths = round(milliseconds / 100)
     if tenths < 10:
-        return f"{time}, {tenths} tenth{'' if tenths == 1 else 's'} off"
-    return f"{time}, {tenths / 10:.1f} seconds off"
+        return f"{tenths} tenth{'' if tenths == 1 else 's'}"
+    return f"{tenths / 10:.1f} seconds"
 
 
 def _time_phrase(milliseconds: float) -> str:
