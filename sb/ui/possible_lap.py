@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 
 from sb.analysis.coaching_generator import CLASSIFICATION_TEXT
 from sb.analysis.lap_comparator import ON_PACE_THRESHOLD_MS, AnchoredComparer
-from sb.analysis.sections import MIN_LAPS, CornerHabit, SectionStudy
+from sb.analysis.sections import MIN_LAPS, CornerHabit, SectionStudy, is_same_drive, laps_to_study
 from sb.helpers import msToTime
 from sb.laps import Lap
 from sb.ui.report import (
@@ -31,11 +32,13 @@ class PossibleLapView:
     model_laps: list[str] = field(default_factory=list)  # one per corner
 
 
-def build_possible_lap_view(selection: LapSelection, comparer: AnchoredComparer) -> PossibleLapView:
+def build_possible_lap_view(
+    selection: LapSelection, comparer: AnchoredComparer, saved_laps: Sequence[Lap] = ()
+) -> PossibleLapView:
     anchor = selection.anchor_lap()
-    laps = [entry.lap for entry in selection.entries if entry.is_usable]
-    if anchor is not None and all(lap is not anchor for lap in laps):
-        laps.append(anchor)  # a saved lap from an earlier session
+    laps = [*saved_laps, *(entry.lap for entry in selection.entries if entry.is_usable)]
+    if anchor is not None:
+        laps = laps_to_study(laps, anchor)
     if anchor is None or len(laps) < MIN_LAPS:
         return PossibleLapView(_too_early(len(laps)))
 
@@ -91,5 +94,5 @@ def _advice(habit: CornerHabit) -> Advice:
 def _lap_name(model: Lap | None, entries: list[LapEntry]) -> str:
     if model is None:
         return "-"
-    number = next((entry.number for entry in entries if entry.lap is model), None)
+    number = next((entry.number for entry in entries if is_same_drive(entry.lap, model)), None)
     return "saved lap" if number is None else f"lap {number}"

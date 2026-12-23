@@ -76,6 +76,7 @@ Must not import PyQt6, directly or indirectly (`tests/test_qt_free.py` checks it
 - Each screen has Qt-free logic and a painted widget: `drive_view.py`/`drive.py`, `report.py`/`review.py`, `fuel_tyres.py`, `home.py`
 - Shared colours and `ScreenPainter` in `theme.py`; red is reserved for braking. Screens are painted in 1512x945 design units
 - `sb/analysis/sections.py` `SectionStudy`: from five usable laps on, compares each corner with a good lap in that corner instead of the best lap. Used for the tips of Drive (on the worker) and the possible lap in Review (`possible_lap.py`)
+- `sb/ui/saved_session.py` `SessionLoader`: loads an earlier session only when the driver opens it on Home. Its laps count for tips and the possible lap on the same track in the same car
 - `sb/lap_library.py` stores every valid lap; library work runs on the `Background` worker, never on the UI thread
 - Tests and scripts must use `--data` or a temporary folder, never the default library
 

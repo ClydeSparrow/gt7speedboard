@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from enum import Enum, auto
 
 from PyQt6.QtCore import QPointF, QRectF, Qt, pyqtSignal
@@ -52,12 +52,16 @@ MAP_DRAWING_SIZE = (460, 330)
 LABEL_WIDTH, LABEL_HEIGHT = 48, 34
 LABEL_OFFSETS = ((0, 0), (0, -40), (0, 40), (54, 0), (-54, 0), (54, -40), (-54, 40), (0, -80), (0, 80))
 
-CORNERS_HINT = "↑ ↓ lap      C compare with      X reject lap      P possible lap      F fuel and tyres      Space Drive      R record"
+CORNERS_HINT = ("↑ ↓ lap      C compare with      X reject lap      P possible lap      F fuel and tyres"
+                "      Space Drive      R record")
 CHOOSING_HINT = "↑ ↓ choose      Enter compare      C automatic      Esc cancel"
 FUEL_HINT = ("dashed line: pit stop      fuel added and stopped: at the end of the stint"
              "      F back to laps      P possible lap      Space Drive      R record")
 POSSIBLE_HINT = "P back to laps      F fuel and tyres      Space Drive      R record"
+NO_FUEL_HINT = "F back to laps      P possible lap      Space Drive      R record"
 NO_LAPS_HINT = "Space Drive      R record"
+SWITCH_HINTS = {True: "S this session", False: "S saved session"}
+SAVED_FUEL_TEXT = "Only shown for the session you are driving"
 
 
 class Page(Enum):
@@ -95,9 +99,9 @@ class LapList:
         is_on_row = LAPS_AREA.contains(position) and 0 <= line < VISIBLE_ROWS and row < len(self.rows)
         return row if is_on_row else None
 
-    def paint(self, painter: ScreenPainter, selection: LapSelection) -> None:
+    def paint(self, painter: ScreenPainter, selection: LapSelection, title: str) -> None:
         compared = selection.compared_entry()
-        _paint_card(painter, LAPS_AREA, "COMPARE WITH" if selection.is_choosing else "LAPS")
+        _paint_card(painter, LAPS_AREA, "COMPARE WITH" if selection.is_choosing else title)
         for index in range(self._first_row, min(self._first_row + VISIBLE_ROWS, len(self.rows))):
             entry = selection.entries[index]
             area = QRectF(50, FIRST_ROW_Y + (index - self._first_row) * ROW_PITCH, 244, ROW_HEIGHT)
@@ -124,6 +128,9 @@ class ReviewScreen(QWidget):
         self._track = self._car_name = ""
         self._corners: CornersView | None = None
         self._fuel_tyres = FuelTyresView("")
+        self._saved_laps: Sequence[Lap] = ()
+        self._saved_date = ""
+        self._switch_hint = ""
 
     def show_laps(
         self, laps: list[LapEntry], stint_log: StintLog, track: str | None, car_name: str, target: Lap | None
@@ -132,6 +139,22 @@ class ReviewScreen(QWidget):
         self._track, self._car_name = track_title(track or "Unknown track"), car_title(car_name)
         self._lap_list.rows = build_lap_rows(self._selection.entries, stint_log)
         self._fuel_tyres = build_fuel_tyres_view(self._selection.entries, stint_log)
+        self._refresh()
+
+    def show_saved(self, laps: list[LapEntry], track: str, car_name: str, date: str) -> None:
+        """A session from the library. How its stops went is not saved."""
+        self.show_laps(laps, StintLog(0), track, car_name, None)
+        self._fuel_tyres = FuelTyresView(SAVED_FUEL_TEXT)
+        self._saved_date = date
+        self._set_switch(True)
+
+    def use_saved_laps(self, laps: Sequence[Lap], has_session: bool) -> None:
+        """They count for the possible lap of the current session"""
+        self._saved_laps, self._saved_date = laps, ""
+        self._set_switch(False if has_session else None)
+
+    def _set_switch(self, is_saved_shown: bool | None) -> None:
+        self._switch_hint = f"      {SWITCH_HINTS[is_saved_shown]}" if is_saved_shown is not None else ""
         self._refresh()
 
     def _refresh(self) -> None:
@@ -143,8 +166,12 @@ class ReviewScreen(QWidget):
             self._corners = build_corners_view(selection, reference, comparison)
             self._lap_list.scroll_to(selection.entries.index(selection.candidate or selection.selected))
         is_possible_shown = self._corners is not None and self._page is Page.POSSIBLE_LAP
-        self._possible = build_possible_lap_view(selection, self._comparer) if is_possible_shown else None
+        self._possible = self._build_possible_lap() if is_possible_shown else None
         self.update()
+
+    def _build_possible_lap(self) -> PossibleLapView:
+        saved_laps = () if self._saved_date else self._saved_laps  # a saved session is looked at alone
+        return build_possible_lap_view(self._selection, self._comparer, saved_laps)
 
     def keyPressEvent(self, event: QKeyEvent) -> None:
         action = self._action(event.key()) if _is_plain_press(event) else None
@@ -197,14 +224,14 @@ class ReviewScreen(QWidget):
         with ScreenPainter(self) as painter:
             painter.scale_to(self.width(), self.height())
             if self._corners is None:
-                _paint_empty(painter)
+                _paint_empty(painter, NO_LAPS_HINT + self._switch_hint)
             elif self._possible is not None:
                 self._paint_possible_lap(painter, self._possible)
             elif self._page is Page.FUEL:
                 _paint_heading(painter, "Fuel and tyres", self._fuel_tyres.subtitle, self._track, self._car_name)
                 if self._fuel_tyres.fuel_percent:
                     paint_fuel_tyres(painter, self._fuel_tyres)
-                _paint_hint(painter, FUEL_HINT)
+                _paint_hint(painter, FUEL_HINT if self._fuel_tyres.fuel_percent else NO_FUEL_HINT)
             else:
                 _paint_heading(painter, self._corners.title, self._corners.subtitle, self._track, self._car_name)
                 self._paint_corners(painter)
@@ -217,14 +244,15 @@ class ReviewScreen(QWidget):
             _paint_corner_lines(painter, corners, "WHAT YOU USUALLY LOSE")
             _paint_map(painter, corners)
             _paint_advice(painter, corners, "COSTS YOU MOST")
-        _paint_hint(painter, POSSIBLE_HINT)
+        _paint_hint(painter, POSSIBLE_HINT + self._switch_hint)
 
     def _paint_corners(self, painter: ScreenPainter) -> None:
-        self._lap_list.paint(painter, self._selection)
+        title = f"LAPS OF {self._saved_date.upper()}" if self._saved_date else "LAPS"
+        self._lap_list.paint(painter, self._selection, title)
         _paint_corner_lines(painter, self._corners)
         _paint_map(painter, self._corners)
         _paint_advice(painter, self._corners)
-        _paint_hint(painter, CHOOSING_HINT if self._selection.is_choosing else CORNERS_HINT)
+        _paint_hint(painter, CHOOSING_HINT if self._selection.is_choosing else CORNERS_HINT + self._switch_hint)
 
 
 def _compare(comparer: AnchoredComparer, selection: LapSelection) -> LapComparison:
@@ -249,11 +277,11 @@ def _design_position(position: QPointF, widget: QWidget) -> QPointF:
                    (position.y() - (height - DESIGN_HEIGHT * factor) / 2) / factor)
 
 
-def _paint_empty(painter: ScreenPainter) -> None:
+def _paint_empty(painter: ScreenPainter, hint: str) -> None:
     painter.text(QRectF(40, 370, DESIGN_WIDTH - 80, 80), "No laps yet", 56, align=ALIGN_CENTRE)
     painter.text(QRectF(40, 450, DESIGN_WIDTH - 80, 50), "Finish a lap, and you see here where the time went.",
                  30, Colour.DIM, ALIGN_CENTRE, MEDIUM)
-    _paint_hint(painter, NO_LAPS_HINT)
+    _paint_hint(painter, hint)
 
 
 def _paint_heading(painter: ScreenPainter, title: str, subtitle: str, track: str, car_name: str) -> None:

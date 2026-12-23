@@ -2,20 +2,21 @@
 
 from __future__ import annotations
 
-import gc
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING
 
 from sb.analysis.lap_comparator import AnchoredComparer
-from sb.analysis.sections import MIN_LAPS, SectionStudy
+from sb.analysis.sections import MIN_LAPS, SectionStudy, laps_to_study
 from sb.lap_library import LapLibrary, LapOrder, LapQuery, LapRecord, SessionSummary
 from sb.race.config import RaceConfig
 from sb.race.listener import RaceListener
 from sb.race.session import RaceSession
 from sb.race.state import DrivingState, RaceState
+from sb.ui.background import skip_in_garbage_collection
 from sb.ui.drive_view import DriveModel
 from sb.ui.lap_keeper import LapKeeper, extras_of_last_lap
+from sb.ui.saved_session import SavedLap, SessionLoader
 from sb.ui.tips import Tip, make_tips
 
 if TYPE_CHECKING:
@@ -70,6 +71,7 @@ class Pitwall(RaceListener):
         self.session = RaceSession(RaceConfig(), self, detector)
         self.drive = DriveModel(self.session.data.target, options.has_instructions)
         self.keeper = LapKeeper(library, background, options.is_saving)
+        self.saved = SessionLoader(library, background)
 
     def process(self, packet: Point | bytes, raw: bytes | None = None) -> None:
         self.session.process(packet, raw)
@@ -95,7 +97,7 @@ class Pitwall(RaceListener):
         self.keeper.add(lap, extras_of_last_lap(self.session.stints))
         can_compare = isFullLap and target is not None and target.valid
         self._use_lesson(Lesson(lap, target) if can_compare else None)
-        _skip_in_garbage_collection()
+        skip_in_garbage_collection()
 
     def newSession(self) -> None:
         self._use_lesson(None)
@@ -117,6 +119,26 @@ class Pitwall(RaceListener):
         if self._lesson is not None and entry.lap in (self._lesson.lap, self._lesson.target):
             self._use_lesson(None)
         self._load_best_lap()  # it may have been this one
+
+    def load_session(self, summary: SessionSummary, on_ready: Callable[[], None]) -> None:
+        def use() -> None:
+            self._use_lesson(self._lesson)
+            on_ready()
+
+        self.saved.load(summary, use)
+
+    def unload_session(self) -> None:
+        self.saved.unload()
+        self._use_lesson(self._lesson)
+
+    def toggle_saved_rejected(self, saved: SavedLap) -> None:
+        self.saved.toggle_rejected(saved)
+        self._use_lesson(self._lesson)
+        self._load_best_lap()
+
+    def saved_laps(self) -> list[Lap]:
+        """Of the loaded session, if they were driven here in this car"""
+        return self.saved.session.usable_laps(*self._track_and_car()) if self.saved.session else []
 
     def load_overview(self, on_done: Callable[[LibraryOverview], None]) -> None:
         if self._library is not None:
@@ -143,7 +165,7 @@ class Pitwall(RaceListener):
 
     def _usable_laps(self, anchor: Lap) -> list[Lap]:
         laps = [entry.lap for entry in self.keeper.laps if entry.lap.valid and not entry.is_rejected]
-        return laps if any(lap is anchor for lap in laps) else [*laps, anchor]
+        return laps_to_study([*self.saved_laps(), *laps], anchor)
 
     def _study_laps(self, known_laps: list[Lap], anchor: Lap) -> None:
         """Compares each corner with a lap that was good there. The best lap can be slow in some corners,
@@ -170,18 +192,13 @@ class Pitwall(RaceListener):
         def use(found: tuple[LapRecord, Lap] | None) -> None:
             if request is self._newest_request and wanted == self._track_and_car():
                 self.session.set_reference_lap(found[1] if found else None)
-                _skip_in_garbage_collection()
+                skip_in_garbage_collection()
 
         self._background.submit(lambda: library.load_best(*wanted), use)
 
     def _track_and_car(self) -> tuple[str | None, int | None]:
         state = self.session.state()
         return state.track, state.car_id
-
-
-def _skip_in_garbage_collection() -> None:
-    """Laps are never garbage while they are listed. Looking through them stops a long race for 0.6 s."""
-    gc.freeze()
 
 
 def _overview(library: LapLibrary) -> LibraryOverview:

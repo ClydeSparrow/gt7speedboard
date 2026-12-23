@@ -2,12 +2,18 @@
 
 from __future__ import annotations
 
+import gc
 import logging
 from collections import deque
 from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
 
 logger = logging.getLogger(__name__)
+
+
+def skip_in_garbage_collection() -> None:
+    """Laps are never garbage while they are listed. Looking through them stops the app for up to 2 s."""
+    gc.freeze()
 
 
 class Background:

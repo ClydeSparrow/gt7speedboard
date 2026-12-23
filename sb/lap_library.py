@@ -190,6 +190,11 @@ class SessionSummary:
     lap_count: int
     best_time_ms: float | None
 
+    @property
+    def key(self) -> tuple[str, str, int]:
+        """Stays the same when laps are added or rejected"""
+        return self.session_id, self.track, self.car_id
+
 
 @dataclass(frozen=True)
 class LibraryTotals:
@@ -243,6 +248,10 @@ def is_recognised_track(name: str | None) -> bool:
 def _normal_name(track: str) -> str:
     # "ü" has two Unicode spellings, and the track files' names may arrive in either
     return unicodedata.normalize("NFC", track)
+
+
+def is_same_track(first: str | None, second: str | None) -> bool:
+    return first is not None and second is not None and _normal_name(first) == _normal_name(second)
 
 
 def _slug(track: str) -> str:

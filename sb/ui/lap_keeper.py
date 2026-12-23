@@ -41,6 +41,10 @@ class LapKeeper:
         self.laps: list[SessionLap] = []
         self._session_id = f"{datetime.now(UTC):%Y%m%dT%H%M%S}-{uuid4().hex[:6]}"
 
+    @property
+    def session_id(self) -> str:
+        return self._session_id
+
     def add(self, lap: Lap, extras: LapExtras) -> None:
         should_save = self.is_saving and self._library is not None and lap.valid
         self.laps.append(SessionLap(lap, extras, datetime.now(UTC), should_save))

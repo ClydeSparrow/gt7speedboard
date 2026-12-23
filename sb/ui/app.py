@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 import sqlite3
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -13,7 +13,7 @@ from PyQt6.QtGui import QCloseEvent, QKeyEvent, QKeySequence, QResizeEvent
 from PyQt6.QtWidgets import QLabel, QMainWindow, QStackedWidget, QVBoxLayout, QWidget
 
 from sb.helpers import idToCar
-from sb.lap_library import LapLibrary, LapLibraryError, default_directory
+from sb.lap_library import LapLibrary, LapLibraryError, SessionSummary, default_directory
 from sb.race.state import DrivingState, RaceState
 from sb.race.track_follower import TrackSource
 from sb.trackdetector import TrackDetector
@@ -21,10 +21,12 @@ from sb.ui.background import Background
 from sb.ui.drive import DriveScreen
 from sb.ui.drive_view import SIGNAL_TIMEOUT_S
 from sb.ui.home import HomeScreen
+from sb.ui.lap_keeper import SessionLap
 from sb.ui.navigation import KeyLine, NavigationBar, full_screen_key
 from sb.ui.pitwall import LibraryOverview, Pitwall, PitwallOptions
-from sb.ui.report import HomeView, LapEntry
+from sb.ui.report import HomeView, LapEntry, count_text, date_text
 from sb.ui.review import ReviewScreen
+from sb.ui.saved_session import SavedLap, SavedSession
 from sb.ui.settings import AppSettings, SettingsDialog
 from sb.ui.sources import LiveSource, PacketSource
 from sb.ui.theme import Colour
@@ -66,7 +68,8 @@ class MainWindow(QMainWindow):
         self._overview = LibraryOverview()
         self._home_view: HomeView | None = None
         self._can_open_drive = True
-        self._reviewed_laps = -1
+        self._lap_count = 0
+        self._shows_saved = False  # in Review, instead of the current session
 
         self._build_screens()
         self._keys = self._build_keys()
@@ -79,6 +82,7 @@ class MainWindow(QMainWindow):
         self.resize(1280, 800)
         self.home, self.drive, self.review = HomeScreen(), DriveScreen(), ReviewScreen()
         self.home.settings_requested.connect(self.open_settings)
+        self.home.session_requested.connect(self.open_session)
         self.review.reject_requested.connect(self._toggle_rejected)
         self._screens = QStackedWidget()
         for screen in (self.home, self.drive, self.review):
@@ -102,7 +106,8 @@ class MainWindow(QMainWindow):
         self._recording_label.hide()
 
     def _build_keys(self) -> dict[Qt.Key, Callable[[], None]]:
-        """M is reserved for muting the engineer. Up, Down, C, X and F belong to the Review screen."""
+        """M is reserved for muting the engineer. Up, Down and Enter belong to Home and
+        Review, C, X, F and P to Review."""
         return {
             Qt.Key.Key_1: self.show_home,
             Qt.Key.Key_2: self.show_drive,
@@ -114,6 +119,8 @@ class MainWindow(QMainWindow):
             Qt.Key.Key_Escape: self.show_home,
             Qt.Key.Key_R: self._toggle_recording,
             Qt.Key.Key_I: self._toggle_instructions,
+            Qt.Key.Key_S: self._toggle_saved,
+            Qt.Key.Key_U: self._unload_session,
             Qt.Key.Key_Comma: self.open_settings,
         }
 
@@ -138,11 +145,19 @@ class MainWindow(QMainWindow):
         self._show_navigation(state)
 
         screen = self._screens.currentWidget()
+        self._notice_new_lap()
         if screen is self.drive:
             self.drive.show_view(self.pitwall.drive.view(state))
         elif screen is self.home:
             self._refresh_home(state)
-        elif len(self.pitwall.keeper.laps) != self._reviewed_laps:
+
+    def _notice_new_lap(self) -> None:
+        """Review then goes back to the current session"""
+        lap_count = len(self.pitwall.keeper.laps)
+        if lap_count == self._lap_count:
+            return
+        self._lap_count, self._shows_saved = lap_count, False
+        if self._screens.currentWidget() is self.review:
             self._refresh_review()
 
     def _open_drive_on_track(self, driving: DrivingState) -> None:
@@ -183,7 +198,9 @@ class MainWindow(QMainWindow):
             return ()
         full_screen = f"{full_screen_key()} full screen"
         if screen is self.home:
-            return "Space Drive", "Comma settings", "R record", full_screen
+            sessions = ("↑ ↓ Enter open session",) if self._overview.sessions else ()
+            unload = ("U unload",) if self.pitwall.saved.session else ()
+            return "Space Drive", *sessions, *unload, "Comma settings", "R record", full_screen
         instructions = f"I instructions {'on' if self._settings.has_instructions else 'off'}"
         return "Space Review", "H Home", instructions, "R record", full_screen
 
@@ -208,6 +225,7 @@ class MainWindow(QMainWindow):
     def _use_overview(self, overview: LibraryOverview) -> None:
         self._overview = overview
         self._home_view = None
+        self._refresh_keys()
 
     def _refresh_home(self, state: RaceState) -> None:
         view = self._make_home_view(state)
@@ -221,7 +239,8 @@ class MainWindow(QMainWindow):
         overview = self._overview
         return HomeView(
             connection, self._library_problem or detail, is_connected,
-            overview.best_laps, overview.sessions, overview.size_bytes, overview.lap_count)
+            overview.best_laps, overview.sessions, overview.size_bytes, overview.lap_count,
+            *_describe_loading(self.pitwall.saved.session))
 
     def _describe_connection(self, state: RaceState, is_connected: bool) -> tuple[str, str]:
         if self._source is None:
@@ -236,16 +255,55 @@ class MainWindow(QMainWindow):
         return "PlayStation connected", "You are on track. Press Space for Drive."
 
     def _refresh_review(self) -> None:
-        laps = self.pitwall.keeper.laps
-        self._reviewed_laps = len(laps)
+        saved = self.pitwall.saved.session
+        if self._shows_saved and saved is not None:
+            summary = saved.summary
+            self.review.show_saved(_entries(saved.laps), summary.track, idToCar(summary.car_id),
+                                   date_text(summary.last_driven_at))
+            return
         state = self.pitwall.state()
-        entries = [LapEntry(entry, entry.lap.points[0].current_lap, entry.lap, entry.is_rejected) for entry in laps]
         self.review.show_laps(
-            entries, self.pitwall.session.stints, state.track, idToCar(state.car_id), state.target_lap)
+            _entries(self.pitwall.keeper.laps), self.pitwall.session.stints, state.track, idToCar(state.car_id), state.target_lap)
+        self.review.use_saved_laps(self.pitwall.saved_laps(), saved is not None and saved.is_ready)
 
     def _toggle_rejected(self, key: object) -> None:
-        self.pitwall.toggle_rejected(key)
+        if isinstance(key, SavedLap):
+            self.pitwall.toggle_saved_rejected(key)
+        else:
+            self.pitwall.toggle_rejected(key)
         self._refresh_review()
+
+    # Sessions from the library
+
+    def open_session(self, summary: SessionSummary) -> None:
+        """Loads it if needed, and shows it once it is ready, unless the driver went elsewhere"""
+        loaded = self.pitwall.saved.session
+        if summary.session_id == self.pitwall.keeper.session_id:
+            self._shows_saved = False
+            self.show_review()
+        elif loaded is None or loaded.summary.key != summary.key:
+            self._shows_saved = False
+            self.pitwall.load_session(summary, self._show_loaded)
+            self._refresh_keys()
+        elif loaded.is_ready:
+            self._show_loaded()
+
+    def _show_loaded(self) -> None:
+        if self._screens.currentWidget() is self.home:
+            self._shows_saved = True
+            self.show_review()
+
+    def _toggle_saved(self) -> None:
+        saved = self.pitwall.saved.session
+        if self._screens.currentWidget() is self.review and saved is not None and saved.is_ready:
+            self._shows_saved = not self._shows_saved
+            self._refresh_review()
+
+    def _unload_session(self) -> None:
+        if self._screens.currentWidget() is self.home:
+            self._shows_saved = False
+            self.pitwall.unload_session()
+            self._refresh_keys()
 
     # Keys
 
@@ -283,6 +341,9 @@ class MainWindow(QMainWindow):
 
     def _apply_instructions(self) -> None:
         self.pitwall.drive.set_instructions(self._settings.has_instructions)
+        self._refresh_keys()
+
+    def _refresh_keys(self) -> None:
         self.key_line.show_keys(*self._keys_of(self._screens.currentWidget()))
 
     def _toggle_recording(self) -> None:
@@ -318,6 +379,17 @@ class MainWindow(QMainWindow):
         self._detector.stopDetection()
         self._background.close()
         super().closeEvent(event)
+
+
+def _entries(laps: Sequence[SessionLap | SavedLap]) -> list[LapEntry]:
+    return [LapEntry(entry, entry.lap.points[0].current_lap, entry.lap, entry.is_rejected) for entry in laps]
+
+
+def _describe_loading(saved: SavedSession | None) -> tuple[tuple[str, str, int] | None, str]:
+    if saved is None:
+        return None, ""
+    waiting = f"Loading, {count_text(saved.waiting_count, 'lap')} left" if saved.waiting_count else "Loading"
+    return saved.summary.key, "" if saved.is_ready else waiting
 
 
 def _open_library(directory: Path) -> tuple[LapLibrary | None, str]:

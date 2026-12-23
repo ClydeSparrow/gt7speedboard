@@ -55,6 +55,8 @@ class HomeView:
     sessions: list[SessionSummary]
     library_size_bytes: int
     library_lap_count: int | None = None
+    loaded_key: tuple[str, str, int] | None = None  # of the session that is loaded, or being loaded
+    loading: str = ""  # progress, empty when it is done
 
 
 class LapStatus(StrEnum):
@@ -136,6 +138,7 @@ class HomeCard:
     title: str
     detail: str
     value: str = ""
+    is_marked: bool = False
 
 
 class LapSelection:
@@ -481,7 +484,7 @@ def _hottest(laps: list[LapFigures]) -> tuple[str, float | None]:
 
 def build_best_lap_cards(records: list[LapRecord]) -> list[HomeCard]:
     return [
-        HomeCard(track_title(record.track), f"{_car_name(record.car_id)}   {_date_text(record.driven_at)}",
+        HomeCard(track_title(record.track), f"{_car_name(record.car_id)}   {date_text(record.driven_at)}",
                  _time_text(record.time_ms))
         for record in sorted(records, key=lambda record: record.driven_at, reverse=True)
     ]
@@ -492,9 +495,13 @@ def build_session_cards(sessions: list[SessionSummary]) -> list[HomeCard]:
         HomeCard(track_title(session.track), ", ".join((
             count_text(session.lap_count, "lap"),
             f"{_time_text(session.best_time_ms)} best" if session.best_time_ms else "all rejected",
-            _date_text(session.last_driven_at))))
+            date_text(session.last_driven_at))))
         for session in sorted(sessions, key=lambda session: session.last_driven_at, reverse=True)
     ]
+
+
+def loaded_text(session: SessionSummary) -> str:
+    return f"Loaded: {count_text(session.lap_count, 'lap')}, {date_text(session.last_driven_at)}"
 
 
 def library_text(view: HomeView) -> str:
@@ -519,6 +526,6 @@ def _car_name(car_id: int) -> str:
     return car_title(helpers.idToCar(car_id))
 
 
-def _date_text(moment: datetime) -> str:
+def date_text(moment: datetime) -> str:
     local = moment.astimezone()
     return f"{local.day} {local:%b}"

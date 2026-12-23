@@ -28,6 +28,20 @@ MANY_LAPS = 10
 SECOND_BEST, THIRD_BEST = 1, 2
 
 
+def is_same_drive(first: Lap, second: Lap) -> bool:
+    """Whether both are the same driven lap. The one that was read from a file is another object."""
+    if first is second:
+        return True
+    a, b = first.points[0], second.points[0]
+    return (first.time == second.time and len(first.points) == len(second.points)
+            and (a.position_x, a.position_z) == (b.position_x, b.position_z))
+
+
+def laps_to_study(laps: Sequence[Lap], anchor: Lap) -> list[Lap]:
+    """With the anchor, and without copies of it, so that no lap counts twice"""
+    return [*(lap for lap in laps if not is_same_drive(lap, anchor)), anchor]
+
+
 @dataclass(frozen=True)
 class CornerHabit:
     corner_id: int
