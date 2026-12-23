@@ -2,10 +2,10 @@
 
 
 a = Analysis(
-    ['SpeedBoard for GT7.py'],
+    ['speedboard.py'],
     pathex=[],
     binaries=[],
-    datas=[('cars.csv', '.'), ('makers.csv', '.'), ('tracks/', './tracks/'), ('layouts/', './layouts/')],
+    datas=[('cars.csv', '.'), ('makers.csv', '.'), ('tracks/', './tracks/')],
     hiddenimports=[],
     hookspath=[],
     hooksconfig={},

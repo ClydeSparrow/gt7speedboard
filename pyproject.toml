@@ -7,7 +7,6 @@ dependencies = [
     "PyQt6>=6.10",
     "wakepy>=1.0",
     "pycryptodome>=3.21",
-    "requests>=2.32.4",
 ]
 
 [dependency-groups]

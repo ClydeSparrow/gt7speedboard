@@ -1,11 +1,7 @@
 from datetime import datetime as dt
-from datetime import timedelta as td
 from sb.helpers import logPrint
 import socket
-import sys
 import struct
-import threading
-import queue
 import time
 from sb.crypt import salsa20_dec
 
@@ -25,15 +21,10 @@ class GT7TelemetryReceiver:
         self.record = None
         self.startRec = False
         self.stopRec = False
-        self.ignorePktId = False
 
     def setQueue(self, q):
         self.queue = q
 
-    def setIgnorePktId(self, b):
-        self.ignorePktId = b
-
-    # send heartbeat
     def send_hb(self):
         send_data = '~' # requests 344-byte packets
         #logPrint("Send heartbeat to " + self.ip)
@@ -99,7 +90,7 @@ class GT7TelemetryReceiver:
                     logPrint("Time travel or new recording")
                     self.pktid = newPktId-1
                     
-                if len(ddata) > 0 and (self.ignorePktId or newPktId > self.pktid):
+                if len(ddata) > 0 and newPktId > self.pktid:
                     if self.pktid != newPktId-1:
                         logPrint("Packet loss:", newPktId-self.pktid-1)
                     self.pktid = newPktId

@@ -4,10 +4,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from sb.analysis import lap_comparator
 from sb.analysis.coaching_generator import generate_coaching_messages
 from sb.analysis.corner_segmenter import TELEMETRY_FPS
-from sb.analysis.lap_comparator import AnchoredComparer, CornerComparer, LapComparison
+from sb.analysis.lap_comparator import BRAKE_POINT_THRESHOLD_M, AnchoredComparer, LapComparison
 from sb.laps import Lap
 
 CRUISE_KMH = 180.0
@@ -73,7 +72,7 @@ def _drive(
 
 
 def _compare(lap: Lap, reference: Lap) -> LapComparison:
-    return CornerComparer().compare(lap, reference)
+    return AnchoredComparer().compare(lap, reference, anchor=reference)
 
 
 @pytest.mark.parametrize("braking_start, expected_output", [(330, -40), (385, 15)])
@@ -105,7 +104,7 @@ def test_should_not_label_a_faster_corner_as_a_loss_when_braking_was_earlier():
 
     first = _compare(lap, reference).deltas[0]
 
-    assert first.brake_point_delta_m < -lap_comparator.BRAKE_POINT_THRESHOLD_M
+    assert first.brake_point_delta_m < -BRAKE_POINT_THRESHOLD_M
     assert first.classification == "GAINED TIME"
 
 
@@ -150,31 +149,6 @@ def test_should_coach_a_flat_out_corner_without_a_braking_point():
     assert [(m.corner_id, m.text) for m in messages] == [(1, "CARRY SPEED")]
 
 
-def test_should_find_reference_corners_again_only_for_a_new_reference(monkeypatch):
-    segmented = []
-    segment_corners = lap_comparator.segment_corners
-    monkeypatch.setattr(lap_comparator, "segment_corners",
-                        lambda points: segmented.append(points) or segment_corners(points))
-    comparer = CornerComparer()
-    first, second = _drive(TWO_CORNERS), _drive(TWO_CORNERS[:3])
-
-    for lap in (_drive(TWO_CORNERS), _drive(TWO_CORNERS)):
-        comparer.compare(lap, first)
-    comparison = comparer.compare(first, second)
-
-    assert [id(points) for points in segmented] == [id(first.points), id(second.points)]
-    assert comparison.corner_count == 1
-
-
-def test_should_not_compare_with_an_invalid_reference():
-    reference = _drive(TWO_CORNERS)
-    reference.valid = False
-
-    comparison = _compare(_drive(TWO_CORNERS), reference)
-
-    assert (comparison.corner_count, comparison.deltas) == (2, [])
-
-
 def test_should_keep_corner_numbers_of_the_anchor_whichever_laps_are_compared():
     anchor = _drive(TWO_CORNERS)
     straight_first = _drive([(400, 1), (100, 89), *TWO_CORNERS[2:]], speed=_between(*SECOND_CORNER, 120, CRUISE_KMH))
@@ -187,13 +161,6 @@ def test_should_keep_corner_numbers_of_the_anchor_whichever_laps_are_compared():
     assert [delta.corner_id for delta in forward.deltas] == [1, 2]
     assert forward.deltas[0].time_delta_ms > 0 > forward.deltas[1].time_delta_ms
     assert [d.time_delta_ms for d in backward.deltas] == [-d.time_delta_ms for d in forward.deltas]
-
-
-def test_should_compare_with_the_anchor_like_the_corner_comparer():
-    anchor = _drive(TWO_CORNERS, brake=_between(370, 420, 80))
-    lap = _drive(TWO_CORNERS, speed=_between(*FIRST_CORNER, 150, CRUISE_KMH), brake=_between(330, 420, 80))
-
-    assert AnchoredComparer().compare(lap, anchor, anchor) == _compare(lap, anchor)
 
 
 def test_should_tell_which_of_two_laps_left_the_track():

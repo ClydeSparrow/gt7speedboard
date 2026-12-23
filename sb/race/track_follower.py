@@ -41,7 +41,6 @@ class TrackFollower:
         if name == self._described:
             return
 
-        self._listener.maybeNewTrack(point, name)
         if detector.trackIdentified():
             self._recognise(point, name)
 

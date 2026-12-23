@@ -14,7 +14,6 @@ from sb.lap_library import (
     CarSetup,
     LapExtras,
     LapLibrary,
-    LapNotFoundError,
     LapNotSavedError,
     LapNotStorableError,
     LapOrder,

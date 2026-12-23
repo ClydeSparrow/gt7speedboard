@@ -16,7 +16,7 @@ if TYPE_CHECKING:
 
 COUNTDOWN_SECONDS = 3
 COUNTDOWN_FRAMES = math.ceil(COUNTDOWN_SECONDS * RaceConfig.psFPS)
-# Pedal positions in percent, as in the LapCompare component
+# Pedal positions in percent
 BRAKE_PRESSED = 0.1
 FULL_THROTTLE = 98
 # A shorter release of the brake is still the same braking, see the lap comparator

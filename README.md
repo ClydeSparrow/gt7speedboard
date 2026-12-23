@@ -5,30 +5,15 @@ A dashboard for Gran Turismo 7. Also includes a graphical lap comparison tool an
 
 ### SpeedBoard for GT7
 
-The actual dashboard for racing. 
+The dashboard for racing. Start it with `uv run python speedboard.py`, and enter the address of your PS5 once in the settings (`,`).
 
-Features:
+- **Home:** connection, best laps by track and car, recent sessions
+- **Drive:** time difference to your best lap, tyre temperatures, fuel, position. Tips, a countdown and the braking point take over the screen before a corner, and `I` turns them off. During a pit stop it shows how much fuel you need and whether the tyres are new
+- **Review:** where a lap gained or lost time, compared with any other lap of the session, and fuel and tyres per stint
 
-- Tyre temperatures
-- Fuel consumption and fuel remaining
-- Speed and time comparisons to 
-    - the previous lap
-    - the best lap
-    - the median lap
-    - up to three pre-loaded reference laps
-- Brake/throttle points (optionaly with countdown)
-- Racing line comparisons
-- Session statistics
-- Track detection
-- Special mode for Circuit Experiences
-- Record data to a file
-- Save the best, last or all laps to a file
-- The location-based markers
+Every valid lap is saved, and your best one for the track and car is the target next time. The keys are listed at the bottom of each screen.
 
-![SpeedBoard](doc/speedboard4.png)
-![SpeedBoard configuration](doc/speedboardconfig7.png)
-![SpeedBoard statistics](doc/stats.png)
-![SpeedBoard track detection](doc/trackdetect4.png)
+To try it without a PlayStation: `uv run python speedboard.py --replay FILE --data FOLDER`
 
 ### gt7playbackserver
 

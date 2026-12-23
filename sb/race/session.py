@@ -80,9 +80,6 @@ class RaceSession:
         """A rejected lap stays in the list, but it is neither the target nor the best or the median lap"""
         self._laps.set_rejected(lap, is_rejected)
 
-    def mark_pit_stop(self) -> None:
-        self._fuel.restart_laps_since_stop()
-
     def state(self) -> RaceState:
         point, data = self._latest, self.data
         age = None if self._last_packet_time is None else self._clock() - self._last_packet_time
@@ -122,25 +119,20 @@ class RaceSession:
 
     def _handle(self, point: Point) -> None:
         data = self.data
-        if self._config.circuitExperience and point.current_lap > 1:
-            self._listener.notInCircuitExperience()
-
         self._laps.follow(point)
         if self._laps.has_lap_ended(point):
             self._change_lap(point)
         self._check_jump(point)
         self._track.follow(point)
 
-        self._fuel.check_refuelling(point)
         self.stints.add_point(point, self._pit.phase, data.lapProgress)
-        data.noThrottleCount = data.noThrottleCount + 1 if point.throttle == 0 and point.brake == 0 else 0
         self._listener.addPoint(point, data.curLap)
 
         data.previousPoint = point
         data.curLap.points.append(point)
 
     def _change_lap(self, point: Point) -> None:
-        finished = self._laps.finished_points()
+        finished = self.data.curLap
         length = finished.length()
         if length == 0:
             return
@@ -149,13 +141,12 @@ class RaceSession:
                  indexToTime(len(finished.points)))
         has_joined_mid_lap = self.data.lastLap == NO_LAP and point.current_fuel < FULL_TANK
         if not has_joined_mid_lap:
-            if self.data.lastLap > 0 and (self._config.circuitExperience or point.last_lap != -1):
+            if self.data.lastLap > 0 and point.last_lap != -1:
                 self._complete_lap(finished, point)
             else:
                 self._skip_pre_lap(point)
 
         self.data.lastLap = point.current_lap
-        self.data.curOptimizingLap = Lap()
 
     def _complete_lap(self, finished: Lap, point: Point) -> None:
         is_complete = self._laps.is_complete(finished)
@@ -163,8 +154,7 @@ class RaceSession:
         self.stints.complete_lap(point, is_complete)
         self._listener.completedLap(point, finished if is_complete else stored, is_complete)
 
-        if self._laps.update_best_and_median():
-            self._listener.newBestLap()
+        self._laps.update_best()
         self._reset_current_lap()
         self._fuel.complete_lap(point, is_complete)
 
@@ -182,13 +172,6 @@ class RaceSession:
         self.data.curLapInvalidated = True
         logPrint("JUMP by", point.distance(previous), "laps", previous.current_lap, point.current_lap,
                  "driving", point.car_speed, "km/h")
-        if point.current_lap <= 0:
-            self._fuel.restart_laps_since_stop()
-            self._listener.leftCircuit()
-        elif point.current_lap - previous.current_lap in (0, 1) and point.car_speed > 0.001:
-            # TODO also happens when the car is put back on the track while it moves
-            self._fuel.restart_laps_since_stop()
-            self._listener.pitStop()
 
     def _start_session_on_new_car(self, point: Point) -> None:
         if point.car_id in (NO_CAR, self._car_id) or point.loading_or_processing:
@@ -229,7 +212,7 @@ class RaceSession:
         point = self._latest
         if point is None or point.total_laps <= 0:
             return None
-        return max(point.total_laps + self.data.lapOffset - point.current_lap + 1, 0)
+        return max(point.total_laps - point.current_lap + 1, 0)
 
 
 def _is_driven(point: Point) -> bool:

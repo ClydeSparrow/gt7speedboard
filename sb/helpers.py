@@ -6,13 +6,6 @@ import inspect
 
 from sb.crypt import salsa20_dec, salsa20_enc
 
-def __getattr__(name):
-    # Keeps "from sb.helpers import Worker" working without loading PyQt6 for everybody else
-    if name in ("Worker", "WorkerSignals"):
-        from sb import worker
-        return getattr(worker, name)
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-
 def indexToTime(i):
     fsec = i * 1/59.94
     

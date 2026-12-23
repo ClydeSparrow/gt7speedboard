@@ -53,31 +53,6 @@ class ReferenceCorners:
     braking_distances: list[float | None]
 
 
-class CornerComparer:
-    """Compares laps with a reference lap. Shared by the components, so that the work
-    for each reference lap and each completed lap is done once."""
-
-    def __init__(self) -> None:
-        self._reference_lap: Lap | None = None
-        self._reference: ReferenceCorners | None = None
-        self._lap: Lap | None = None
-        self._comparison = LapComparison(0, [], [])
-
-    def compare(self, lap: Lap, reference_lap: Lap | None) -> LapComparison:
-        if reference_lap is not None and not reference_lap.valid:
-            reference_lap = None
-        same_reference = reference_lap is self._reference_lap
-        if same_reference and lap is self._lap:
-            return self._comparison
-
-        if not same_reference:
-            self._reference = build_reference_corners(reference_lap.points) if reference_lap else None
-            self._reference_lap = reference_lap
-        self._comparison = compare_lap(lap.points, self._reference)
-        self._lap = lap
-        return self._comparison
-
-
 @dataclass(frozen=True)
 class MeasuredLap:
     """A lap at the corners of an anchor lap. None where the lap left the track or did not brake."""
@@ -97,7 +72,7 @@ class AnchoredComparer:
         self._measured: dict[Lap, MeasuredLap] = {}
 
     def compare(self, lap: Lap, other: Lap, anchor: Lap) -> LapComparison:
-        """Deltas are lap minus other. With the anchor as the other lap, the result is that of CornerComparer."""
+        """Deltas are lap minus other"""
         if anchor is not self._anchor:
             self._anchor, self._reference = anchor, build_reference_corners(anchor.points)
             self._measured = {}

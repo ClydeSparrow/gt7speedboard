@@ -5,7 +5,6 @@ import datetime
 from PyQt6.QtCore import QSize, Qt, QTimer, QRegularExpression, QSettings, QEvent
 from PyQt6.QtGui import QColor, QRegularExpressionValidator, QPixmap, QPainter, QPalette, QPen, QLinearGradient, QGradient, QPainterPath, QStaticText, QTextOption
 from PyQt6.QtWidgets import QApplication, QMainWindow, QPushButton, QHBoxLayout, QWidget, QLabel, QVBoxLayout, QGridLayout, QLineEdit, QComboBox, QCheckBox, QSpinBox
-from sb.gt7widgets import *
 from sb.drawelements import *
 from sb.helpers import indexToTime, msToTime
 from sb.laps import Lap, PositionPoint, loadLap, loadLaps

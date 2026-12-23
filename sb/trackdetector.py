@@ -93,9 +93,6 @@ class TrackDetector:
         self.tracks = [track.withoutProgress() for track in self.loadedTracks]
             
 
-    def loadTarget (self, fni):
-        self.loadedLap = loadLap(fni)
-
     def hasGaps(self, t):
         hits = t.hits
         gapCountdown = self.maxGapLength

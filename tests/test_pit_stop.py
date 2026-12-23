@@ -26,12 +26,7 @@ class NoTrack:
         return False
 
 
-class PitStops(RaceListener):
-    def __init__(self) -> None:
-        self.count = 0
-
-    def pitStop(self) -> None:
-        self.count += 1
+class Listener(RaceListener): ...
 
 
 def _points() -> list[Point]:
@@ -43,24 +38,21 @@ def _points() -> list[Point]:
     pytest.param(range(ENTRY_INDEX, ENTRY_INDEX + 4), id="entry packets lost"),
 ])
 def test_should_be_in_pit_from_entry_to_exit(lost_packets: range) -> None:
-    listener = PitStops()
-    session = RaceSession(RaceConfig(), listener, NoTrack())
-    in_pit, callback_counts = [], []
+    session = RaceSession(RaceConfig(), Listener(), NoTrack())
+    in_pit = []
 
     for index, point in enumerate(_points()):
         if index not in lost_packets:
             session.process(point)
         in_pit.append(session.state().in_pit)
-        callback_counts.append(listener.count)
 
     entry = in_pit.index(True)
     assert entry == max(ENTRY_INDEX, lost_packets.stop)
     assert in_pit == [entry <= index < EXIT_INDEX for index in range(len(PACKETS))]
-    assert callback_counts == [int(index >= EXIT_INDEX) for index in range(len(PACKETS))]
 
 
 def test_should_describe_the_stop_and_the_lap_with_refuelling() -> None:
-    session = RaceSession(RaceConfig(), PitStops(), NoTrack())
+    session = RaceSession(RaceConfig(), Listener(), NoTrack())
     changes_seen = set()
     for point in _points():
         session.process(point)
@@ -98,7 +90,7 @@ def test_should_not_take_other_stops_for_a_pit_stop(states: list[tuple[int, floa
 
 
 def test_should_leave_the_pit_when_the_race_is_left() -> None:
-    session = RaceSession(RaceConfig(), PitStops(), NoTrack())
+    session = RaceSession(RaceConfig(), Listener(), NoTrack())
     points = _points()
     for point in points[:ENTRY_INDEX + 5]:
         session.process(point)

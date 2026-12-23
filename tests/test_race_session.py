@@ -4,9 +4,6 @@ from pathlib import Path
 
 import pytest
 
-from sb.analysis.lap_comparator import LapComparison
-from sb.components.coachingmessages import CoachingMessages
-from sb.components.corneranalysis import CornerAnalysis
 from sb.gt7telepoint import Point
 from sb.laps import Lap
 from sb.packets import iterPackets
@@ -203,23 +200,6 @@ def test_should_not_use_a_rejected_lap_as_the_target(session: RaceSession, drive
         targets.append((session.state().target_lap, session.data.target.closest_index))
 
     assert targets == [(second, 151), (None, None), (first, 201)]
-
-
-@pytest.mark.parametrize("component", [CoachingMessages, CornerAnalysis])
-def test_should_coach_against_the_target_lap(
-    monkeypatch: pytest.MonkeyPatch, session: RaceSession, component: type,
-) -> None:
-    external, completed = Lap(80_000, [make_point()]), Lap(90_000, [make_point()])
-    session.set_reference_lap(external)
-    references = []
-    monkeypatch.setattr(session.data.cornerComparer, "compare",
-                        lambda lap, reference: references.append(reference) or LapComparison(0, [], []))
-    config = RaceConfig()
-    config.messageAdvanceTime = 5
-
-    component(config, session.data, None).completedLap(make_point(), completed, True)
-
-    assert references == [external]
 
 
 def test_should_report_time_lost_to_an_external_lap(session: RaceSession, driver: Driver) -> None:
