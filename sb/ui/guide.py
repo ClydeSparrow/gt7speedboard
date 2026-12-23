@@ -55,7 +55,7 @@ class Stretch:
 class TargetGuide:
     """Works everything out once per target lap, so that a look at one point costs next to nothing"""
 
-    def __init__(self, lap: Lap, tips: Sequence[Tip] = (), has_brake_cue: bool = True) -> None:
+    def __init__(self, lap: Lap, tips: Sequence[Tip] = (), has_instructions: bool = True) -> None:
         self.lap = lap
         self.tips = tips
         braking = _stretches([p.brake > BRAKE_PRESSED for p in lap.points], BRAKE_RELEASE_FRAMES)
@@ -63,8 +63,8 @@ class TargetGuide:
             ((_tip_stretch(lap, tip, braking), tip) for tip in tips), key=lambda shown: shown[0].end)
 
         size = len(lap.points)
-        self._frames_to_brake = _frames_to_next(braking, size) if has_brake_cue else [math.inf] * size
-        self._is_throttle_point = _throttle_points(lap.points) if has_brake_cue else [False] * size
+        self._frames_to_brake = _frames_to_next(braking, size) if has_instructions else [math.inf] * size
+        self._is_throttle_point = _throttle_points(lap.points) if has_instructions else [False] * size
         self._calm_frames = self._count_calm_frames()
 
     def cue_at(self, index: int) -> Cue:

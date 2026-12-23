@@ -13,7 +13,7 @@ OLD_APPLICATION = "GT7 SpeedBoard"
 APPLICATION = "GT7 SpeedBoard Drive"
 SETTINGS_FILE = "settings.ini"
 
-IP, SAVES_LAPS, HAS_BRAKE_CUE = "ip", "savesLaps", "hasBrakeCue"
+IP, SAVES_LAPS, HAS_INSTRUCTIONS = "ip", "savesLaps", "hasInstructions"
 INVALID_IP = "This is not an address like 192.168.1.20. The PS5 shows it under Settings, Network, Connection Status."
 
 
@@ -40,12 +40,12 @@ class AppSettings:
         self._store.setValue(SAVES_LAPS, is_on)
 
     @property
-    def has_brake_cue(self) -> bool:
-        return self._store.value(HAS_BRAKE_CUE, True, type=bool)
+    def has_instructions(self) -> bool:
+        return self._store.value(HAS_INSTRUCTIONS, True, type=bool)
 
-    @has_brake_cue.setter
-    def has_brake_cue(self, is_on: bool) -> None:
-        self._store.setValue(HAS_BRAKE_CUE, is_on)
+    @has_instructions.setter
+    def has_instructions(self, is_on: bool) -> None:
+        self._store.setValue(HAS_INSTRUCTIONS, is_on)
 
 
 def open_settings(directory: Path | None = None) -> AppSettings:
@@ -64,8 +64,8 @@ class SettingsDialog(QDialog):
         self.ip.setPlaceholderText("192.168.1.20")
         self.saves_laps = QCheckBox("Save every valid lap")
         self.saves_laps.setChecked(settings.saves_laps)
-        self.has_brake_cue = QCheckBox("Show braking points at the edges of the screen")
-        self.has_brake_cue.setChecked(settings.has_brake_cue)
+        self.has_instructions = QCheckBox("Show driving instructions: tips, countdown and braking points")
+        self.has_instructions.setChecked(settings.has_instructions)
         self.problem = QLabel()
         self.problem.setWordWrap(True)
         self.problem.hide()
@@ -75,7 +75,7 @@ class SettingsDialog(QDialog):
         buttons.rejected.connect(self.reject)
         layout = QFormLayout(self)
         layout.addRow("PlayStation address", self.ip)
-        for widget in (self.problem, self.saves_laps, self.has_brake_cue, buttons):
+        for widget in (self.problem, self.saves_laps, self.has_instructions, buttons):
             layout.addRow(widget)
 
     def accept(self) -> None:
@@ -86,7 +86,7 @@ class SettingsDialog(QDialog):
             return
         self._settings.ip = ip
         self._settings.saves_laps = self.saves_laps.isChecked()
-        self._settings.has_brake_cue = self.has_brake_cue.isChecked()
+        self._settings.has_instructions = self.has_instructions.isChecked()
         super().accept()
 
 

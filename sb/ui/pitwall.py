@@ -40,7 +40,7 @@ class LibraryOverview:
 @dataclass(frozen=True)
 class PitwallOptions:
     is_saving: bool = True
-    has_brake_cue: bool = True
+    has_instructions: bool = True
 
 
 @dataclass(frozen=True)
@@ -66,7 +66,7 @@ class Pitwall(RaceListener):
         self._tips_anchor: Lap | None = None
 
         self.session = RaceSession(RaceConfig(), self, detector)
-        self.drive = DriveModel(self.session.data.target, options.has_brake_cue)
+        self.drive = DriveModel(self.session.data.target, options.has_instructions)
         self.keeper = LapKeeper(library, background, options.is_saving)
 
     def process(self, packet: Point | bytes, raw: bytes | None = None) -> None:

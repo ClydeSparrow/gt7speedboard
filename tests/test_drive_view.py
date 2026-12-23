@@ -217,3 +217,20 @@ def test_should_suggest_a_small_step_for_braking_later(brake_delta: float, expec
 ])
 def test_should_break_a_tip_into_short_lines(advice: str, expected_output: TipText) -> None:
     assert TipText.of(SimpleNamespace(corner="T6", advice=advice)) == expected_output
+
+
+def test_should_keep_tyres_and_fuel_when_instructions_are_turned_off() -> None:
+    lap = make_lap(braking=[range(300, 400)])
+    model, _, state = make_model(lap, 350)
+    model.set_tips([make_tip("T1", 200, 390, 395)])
+    for _ in range(MIN_PANEL_FRAMES):
+        model.add_point(lap.points[350], state)
+    before = model.view(state)
+
+    model.set_instructions(False)
+    for _ in range(MIN_PANEL_FRAMES):
+        model.add_point(lap.points[250], state)
+    after = model.view(state)
+
+    assert (before.is_panel_shown, before.edges) == (False, Edges(is_braking=True))
+    assert (after.is_panel_shown, after.edges, after.tip) == (True, Edges(), None)

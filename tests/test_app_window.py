@@ -165,3 +165,12 @@ def test_should_show_the_keys_of_each_screen(window: MainWindow) -> None:
         shown[name] = not window.key_line.isHidden() and window.key_line.text().split("  ")[0]
 
     assert shown == {"home": "Space Drive", "drive": "Space Review", "review": False}
+
+
+def test_should_remember_that_instructions_are_turned_off(window: MainWindow, tmp_path: Path) -> None:
+    press(window, Key.Key_2, Key.Key_I)
+    window._settings._store.sync()
+
+    assert "I instructions off" in window.key_line.text()
+    assert not window.pitwall.drive.has_instructions
+    assert not open_settings(tmp_path).has_instructions

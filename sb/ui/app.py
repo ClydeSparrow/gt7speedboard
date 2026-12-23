@@ -61,7 +61,7 @@ class MainWindow(QMainWindow):
         self._detector = detector or TrackDetector()
         is_saving = settings.saves_laps and (replay is None or replay.is_live)
         self.pitwall = Pitwall(self._library, self._background, self._detector,
-                               PitwallOptions(is_saving, settings.has_brake_cue))
+                               PitwallOptions(is_saving, settings.has_instructions))
         self._source = replay or self._connect()
         self._overview = LibraryOverview()
         self._home_view: HomeView | None = None
@@ -113,6 +113,7 @@ class MainWindow(QMainWindow):
             Qt.Key.Key_H: self.show_home,
             Qt.Key.Key_Escape: self.show_home,
             Qt.Key.Key_R: self._toggle_recording,
+            Qt.Key.Key_I: self._toggle_instructions,
             Qt.Key.Key_Comma: self.open_settings,
         }
 
@@ -183,7 +184,8 @@ class MainWindow(QMainWindow):
         full_screen = f"{full_screen_key()} full screen"
         if screen is self.home:
             return "Space Drive", "Comma settings", "R record", full_screen
-        return "Space Review", "H Home", "R record", full_screen
+        instructions = f"I instructions {'on' if self._settings.has_instructions else 'off'}"
+        return "Space Review", "H Home", instructions, "R record", full_screen
 
     def _show_navigation(self, state: RaceState) -> None:
         """Out of the way while driving, back as soon as the game is paused"""
@@ -267,13 +269,21 @@ class MainWindow(QMainWindow):
         dialog.open()
 
     def _apply_settings(self) -> None:
-        self.pitwall.drive.set_brake_cue(self._settings.has_brake_cue)
+        self._apply_instructions()
         if self._source is not None and not self._source.is_live:
             return
         self.pitwall.keeper.is_saving = self._settings.saves_laps
         if self._source is None or self._source.name != self._settings.ip:
             self._stop_source()
             self._source = self._connect()
+
+    def _toggle_instructions(self) -> None:
+        self._settings.has_instructions = not self._settings.has_instructions
+        self._apply_instructions()
+
+    def _apply_instructions(self) -> None:
+        self.pitwall.drive.set_instructions(self._settings.has_instructions)
+        self.key_line.show_keys(*self._keys_of(self._screens.currentWidget()))
 
     def _toggle_recording(self) -> None:
         if self._source is None or not self._source.is_live:

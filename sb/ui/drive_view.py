@@ -137,9 +137,9 @@ class PanelSwitch:
 class DriveModel:
     """Follows the race packet by packet, and says what to show whenever it is asked"""
 
-    def __init__(self, target: TargetLap, has_brake_cue: bool = True) -> None:
+    def __init__(self, target: TargetLap, has_instructions: bool = True) -> None:
         self._target = target
-        self.has_brake_cue = has_brake_cue
+        self.has_instructions = has_instructions
         self.restart()
 
     def restart(self) -> None:
@@ -159,8 +159,8 @@ class DriveModel:
         self._tips = tips
         self._guide = None
 
-    def set_brake_cue(self, has_brake_cue: bool) -> None:
-        self.has_brake_cue = has_brake_cue
+    def set_instructions(self, has_instructions: bool) -> None:
+        self.has_instructions = has_instructions
         self._guide = None
 
     def add_point(self, point: Point, state: RaceState) -> None:
@@ -186,7 +186,7 @@ class DriveModel:
         self._held_frames = 0
         self._follow_difference(state)
         if self._guide is None or self._guide.lap is not state.target_lap:
-            self._guide = TargetGuide(state.target_lap, self._tips, self.has_brake_cue)
+            self._guide = TargetGuide(state.target_lap, self._tips if self.has_instructions else (), self.has_instructions)
         self._cue = self._guide.cue_at(index)
         self._calm_frames = self._guide.calm_frames_from(index)
 
