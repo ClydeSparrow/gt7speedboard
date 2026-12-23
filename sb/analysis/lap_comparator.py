@@ -4,10 +4,19 @@ import math
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from sb.analysis.corner_segmenter import MIN_LAP_POINTS, MS_PER_FRAME, CornerSegment, segment_corners
-from sb.analysis.track_projection import Gate, LapPath, TrackProjection, build_gates
+from sb.analysis.corner_segmenter import (
+    MIN_LAP_POINTS,
+    MS_PER_FRAME,
+    CornerSegment,
+    segment_at_zones,
+    segment_corners,
+)
+from sb.analysis.track_projection import Gate, LapPath, TrackProjection, build_gates, nearest_frame
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
+    from sb.analysis.track_corners import TrackCorner
     from sb.gt7telepoint import Point
     from sb.laps import Lap
 
@@ -65,9 +74,13 @@ class MeasuredLap:
 class AnchoredComparer:
     """Compares any two laps at the corners of a third one, so that a corner keeps its number and its
     place whichever laps are compared. A corner that only the other lap missed has no delta, but is
-    still in the corners of the comparison."""
+    still in the corners of the comparison.
 
-    def __init__(self) -> None:
+    With the corners of the track, the numbers are also the same for every anchor. Without them, the
+    corners are those that the driver of the anchor lap made of the track."""
+
+    def __init__(self, track_corners: Sequence[TrackCorner] = ()) -> None:
+        self._track_corners = track_corners
         self._anchor: Lap | None = None
         self._reference: ReferenceCorners | None = None
         self._measured: dict[Lap, MeasuredLap] = {}
@@ -79,13 +92,18 @@ class AnchoredComparer:
             return LapComparison(0, [], [])
         return _compare_measured(self._measure(lap), self._measure(other))
 
+    def corners_of(self, lap: Lap) -> LapComparison:
+        """Without another lap to compare with"""
+        corners = find_lap_corners(lap.points, self._track_corners)
+        return LapComparison(len(corners), corners, [])
+
     def section_times(self, lap: Lap, anchor: Lap) -> list[float | None]:
         self._use_anchor(anchor)
         return [] if self._reference is None else self._measure(lap).section_times_ms
 
     def _use_anchor(self, anchor: Lap) -> None:
         if anchor is not self._anchor:
-            self._anchor, self._reference = anchor, build_reference_corners(anchor.points)
+            self._anchor, self._reference = anchor, build_reference_corners(anchor.points, self._track_corners)
             self._measured = {}
 
     def _measure(self, lap: Lap) -> MeasuredLap:
@@ -96,8 +114,10 @@ class AnchoredComparer:
         return self._measured[lap]
 
 
-def build_reference_corners(points: list[Point]) -> ReferenceCorners | None:
-    corners = segment_corners(points)
+def build_reference_corners(
+    points: list[Point], track_corners: Sequence[TrackCorner] = ()
+) -> ReferenceCorners | None:
+    corners = find_lap_corners(points, track_corners)
     if not corners:
         return None
 
@@ -113,12 +133,19 @@ def build_reference_corners(points: list[Point]) -> ReferenceCorners | None:
     )
 
 
-def compare_lap(points: list[Point], reference: ReferenceCorners | None) -> LapComparison:
-    if reference is None:
-        corners = segment_corners(points)
-        return LapComparison(len(corners), corners, [])
+def find_lap_corners(points: list[Point], track_corners: Sequence[TrackCorner] = ()) -> list[CornerSegment]:
+    if not track_corners or len(points) < MIN_LAP_POINTS:
+        return segment_corners(points)
 
-    return _compare_measured(_measure_lap(points, reference), _as_measured(reference, len(points)))
+    path = LapPath(points)
+    zones: list[tuple[int, int, int]] = []
+    for corner in track_corners:
+        start = nearest_frame(path, corner.start, corner.start_ratio)
+        end = nearest_frame(path, corner.end, corner.end_ratio)
+        if start is None or end is None:
+            return segment_corners(points)
+        zones.append((corner.corner_id, start, max(start, end)))
+    return segment_at_zones(points, zones)
 
 
 def _as_measured(reference: ReferenceCorners, point_count: int) -> MeasuredLap:

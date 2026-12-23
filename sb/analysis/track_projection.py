@@ -18,6 +18,10 @@ MAX_LATERAL_OFFSET_M = 15.0
 PROGRESS_TOLERANCE_M = 25.0
 # Generous, so that a lap is found again after a long way round off the track
 PROGRESS_TOLERANCE_RATIO = 0.5
+# How far apart a track file and a lap may be at the same place, compared to the whole lap
+NEAREST_TOLERANCE_RATIO = 0.02
+NEAREST_TOLERANCE_M = 60.0
+MAX_TRACK_WIDTH_M = 30.0
 
 
 class LapPath:
@@ -88,6 +92,20 @@ class TrackProjection:
         ratio = (self._path.distance_at(frame) - start) / length if length > 0 else 0.0
         near, far = self._gates[previous].distance, self._gates[following].distance
         return near + ratio * (far - near)
+
+
+def nearest_frame(path: LapPath, position: tuple[float, float], lap_ratio: float) -> int | None:
+    """Frame closest to a place on the track, looking only around the given part of the lap, because
+    the track can come close to itself. None if the lap was never near, or is only a part of a lap."""
+    length = path.distances[-1]
+    tolerance = max(NEAREST_TOLERANCE_M, NEAREST_TOLERANCE_RATIO * length)
+    window = _search_window(path, lap_ratio * length, tolerance)
+    last_index = len(path.distances) - 2  # the last frame, before the extrapolated one
+    x, z = position
+    distances = {i: math.hypot(path.xs[i] - x, path.zs[i] - z)
+                 for i in range(max(window.start, 1), min(window.stop, last_index) + 1)}
+    nearest = min(distances, key=distances.get)
+    return nearest - 1 if distances[nearest] <= MAX_TRACK_WIDTH_M else None
 
 
 def build_gates(path: LapPath, required_frames: Iterable[int]) -> list[Gate]:

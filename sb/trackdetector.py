@@ -1,16 +1,14 @@
 from __future__ import annotations
 
-import sys
 from sb.gt7telepoint import Point
 from sb.helpers import logPrint
 from sb.laps import loadLap
 from sb.laps import Lap
-import platform
+from sb.track_files import track_folder
 import copy
 import glob
 import threading
 import time
-from pathlib import Path
 
 # Four times a second, the car is never further than the track tolerance from a checked point
 ON_TRACK_CHECK_STEP = 15
@@ -174,11 +172,9 @@ class TrackDetector:
             return 0
 
     def loadTracks(self):
-        testPath = Path("./tracks")
-        if testPath.is_dir():
-            self.loadRefsFromDirectory("./tracks")
-        elif platform.system() == "Darwin":
-            self.loadRefsFromDirectory(sys.argv[0][:sys.argv[0].rfind("/")] + "/../Resources/tracks")
+        folder = track_folder()
+        if folder is not None:
+            self.loadRefsFromDirectory(str(folder))
 
     def detectionLoop(self):
         self.loadTracks()

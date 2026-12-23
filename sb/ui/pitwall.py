@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 
 from sb.analysis.lap_comparator import AnchoredComparer
 from sb.analysis.sections import MIN_LAPS, SectionStudy, laps_to_study
+from sb.analysis.track_corners import corners_of_track
 from sb.lap_library import LapLibrary, LapOrder, LapQuery, LapRecord, SessionSummary
 from sb.race.config import RaceConfig
 from sb.race.listener import RaceListener
@@ -108,6 +109,9 @@ class Pitwall(RaceListener):
 
     def newTrack(self, curPoint: Point, track: str) -> None:
         self._track = track
+        corners = corners_of_track(track)
+        self._comparer, self._study_comparer = AnchoredComparer(corners), AnchoredComparer(corners)
+        self._use_lesson(self._lesson)  # its tips get the numbers of the track
         self.keeper.set_track(track)
         self._load_best_lap()
 
@@ -150,7 +154,7 @@ class Pitwall(RaceListener):
         self.drive.set_tips(())
 
     def _update_tips(self) -> None:
-        """Corners have the numbers of the current target, like on the Review screen. That lap can change
+        """Corners are measured at the current target, like on the Review screen. That lap can change
         after the lap was finished, for example because it was the best one."""
         anchor = self.session.data.target.lap
         if self._lesson is None or anchor is None or anchor is self._tips_anchor:
@@ -170,10 +174,10 @@ class Pitwall(RaceListener):
     def _study_laps(self, known_laps: list[Lap], anchor: Lap) -> None:
         """Compares each corner with a lap that was good there. The best lap can be slow in some corners,
         and measuring all laps takes too long for the time between two packets."""
-        lesson = self._lesson
+        lesson, comparer = self._lesson, self._study_comparer
 
         def work() -> list[Tip]:
-            study = SectionStudy(known_laps, anchor, self._study_comparer)
+            study = SectionStudy(known_laps, anchor, comparer)
             return make_tips(study.compare(lesson.lap), lesson.lap.points)
 
         def use(tips: list[Tip]) -> None:

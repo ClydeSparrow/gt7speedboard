@@ -9,7 +9,8 @@ from PyQt6.QtCore import QPointF, QRectF, Qt, pyqtSignal
 from PyQt6.QtGui import QColor, QFont, QHideEvent, QKeyEvent, QMouseEvent, QPaintEvent, QPen, QPolygonF, QWheelEvent
 from PyQt6.QtWidgets import QWidget
 
-from sb.analysis.lap_comparator import ON_PACE_THRESHOLD_MS, AnchoredComparer, LapComparison, compare_lap
+from sb.analysis.lap_comparator import ON_PACE_THRESHOLD_MS, AnchoredComparer, LapComparison
+from sb.analysis.track_corners import corners_of_track
 from sb.laps import Lap
 from sb.race.stints import StintLog
 from sb.ui.fuel_tyres import paint_fuel_tyres
@@ -121,6 +122,7 @@ class ReviewScreen(QWidget):
         super().__init__(parent)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self._comparer = AnchoredComparer()
+        self._corners_track: str | None = None  # whose corners the comparer has
         self._selection = LapSelection()
         self._lap_list = LapList()
         self._page = Page.LAPS
@@ -136,6 +138,8 @@ class ReviewScreen(QWidget):
         self, laps: list[LapEntry], stint_log: StintLog, track: str | None, car_name: str, target: Lap | None
     ) -> None:
         self._selection.update(laps, target)
+        if track != self._corners_track:
+            self._corners_track, self._comparer = track, AnchoredComparer(corners_of_track(track))
         self._track, self._car_name = track_title(track or "Unknown track"), car_title(car_name)
         self._lap_list.rows = build_lap_rows(self._selection.entries, stint_log)
         self._fuel_tyres = build_fuel_tyres_view(self._selection.entries, stint_log)
@@ -258,7 +262,7 @@ class ReviewScreen(QWidget):
 def _compare(comparer: AnchoredComparer, selection: LapSelection) -> LapComparison:
     lap, other = selection.selected.lap, selection.compared_lap()
     if other is None:
-        return compare_lap(lap.points, None)
+        return comparer.corners_of(lap)
     return comparer.compare(lap, other, selection.anchor_lap())
 
 

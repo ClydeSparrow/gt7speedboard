@@ -67,6 +67,25 @@ def segment_corners(
     return _build_segments(merged, lap_points)
 
 
+def segment_at_zones(
+    lap_points: list[Point],
+    zones: list[tuple[int, int, int]],
+    brake_threshold: float = 5.0,
+    throttle_threshold: float = 80.0,
+) -> list[CornerSegment]:
+    """Corners at known places, given as number, first and last frame of the turning. As in
+    segment_corners(), a corner begins where the driver lifts and ends back on the throttle."""
+    corners: list[CornerSegment] = []
+    for corner_id, zone_start, zone_end in zones:
+        entry = _refine_entry(lap_points, zone_start, brake_threshold, throttle_threshold)
+        if corners:  # quick turns can be driven without any throttle in between
+            entry = max(entry, min(corners[-1].exit_index, zone_start))
+        exit_index = _refine_exit(lap_points, zone_end, throttle_threshold, len(lap_points))
+        apex = _find_min_speed_index(lap_points, entry, exit_index)
+        corners.append(_build_single_segment(corner_id, entry, apex, exit_index, lap_points))
+    return corners
+
+
 def _compute_heading(point: Point) -> float:
     return math.atan2(point.velocity_x, point.velocity_z)
 
